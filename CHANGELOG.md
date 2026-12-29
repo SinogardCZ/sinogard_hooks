@@ -26,12 +26,20 @@ po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.
 
 ### Změněno — změna verdiktu `deny` → ticho
 
-- **Cíl jen v proměnné s obsahem adresáře nebo rekurzí** (`ZSIN-Q1 = B`): `cp -r cfg/. "$D"`,
+- **Třída „cíl jen v proměnné nebo výrazu, v cíli nestojí chráněné jméno ani chráněný adresář"** (`ZSIN-Q1 = B`; rozsah
+  na třídu rozhodla Amber `2026-12-30/AOPT-O39`): kopie a přesun do takového cíle mlčí i s rekurzí, obsahem adresáře, globem
+  zdroje nebo adresářem jako zdrojem — `cp -r src "$D"`, `cp -r src "$D/dist"`, `mv x.md "$D"`, `mv src "$D"`,
+  `cp a/*.json "$D/"`, `Copy-Item src -Destination $d -Recurse`, `Move-Item x.md $d`, `Copy-Item cfg\* -Destination
+  (Join-Path $p dist) -Recurse`, `Copy-Item "$c/a.txt" "$s-a.txt"`, `cp "$S/a.txt" "$D/a.txt"`, `cp -r cfg/. "$D"`,
   `Copy-Item cfg\* -Destination $d -Recurse`, `foreach ($n in $names) { Move-Item -LiteralPath (Join-Path $src $n)
   -Destination $dst }` mlčí (README omezení 25 — kam míří proměnná, hook nevidí; mez
-  `cp x.json $T` platí od 0.3.0). Chráněné jméno nebo adresář viditelný v cíli (`"$D/hooks"`, `"$D/settings.json"`) je dál `deny`.
+  `cp x.json $T` platí od 0.3.0). **Hranice:** viditelné `hooks`, `config` nebo `.claude` v cíli (v jakékoli velikosti
+  písmen: `"$D/hooks"`, `"$D/Config"`, `"$D/.CLAUDE"`), chráněné jméno v cíli nebo složené se jménem zdroje
+  (`"$D/settings.json"`, `cp settings.json "$D/"`, `cp -r hooks "$D"`) a zástupný znak v cíli (`"$D/settings.js*"`) jsou
+  dál `deny` (`AOPT-O41`).
 - **Doslovný `cd` mimo nainstalovanou kopii** (`Z117-Q23 = A`, `S042-N1`): `cd W:/dev/x; cp x.json hooks/hooks.json` mlčí —
-  relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení). Ostatní `cd` (`pushd`,
+  relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení; totéž sonda `.claude/…`
+  pod kořenem projektu a domovem — `cd W:/dev; cp -r sablona/. projekt` je `deny`, `AOPT-O40`). Ostatní `cd` (`pushd`,
   relativní cíl, proměnná, `cd -`) a příkaz, který může adresář změnit skrytě, drží chování 0.3.0 (README omezení 25).
 
 ### Čísla verzí

@@ -766,10 +766,13 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     chráněné (`Copy-Item x (Join-Path $d settings.json)`), = `ask` (fail-closed).
     ⚠️ **Mez, která zůstává:** skládání příkazů — `ls cfg/* | xargs cp -t .claude`, `find … -exec cp {} .claude/ \;`
     (`A117-N25`; mimo `Z117-Q27`, rozhodla Amber `A117-O11`); cíl celý v proměnné bez chráněného jména (`cp x.json $T`) —
-    od 0.4.2 i s obsahem adresáře nebo rekurzí (`cp -r cfg/. "$D"`, `Copy-Item cfg\* -Destination $d -Recurse`; `ZSIN-Q1 = B`,
-    GSD TASK-207; ℹ️ do 0.4.2 to bylo `deny`, protože hook domyšlená jména pod cílem zkusil i v chráněných adresářích).
-    Chráněné jméno nebo adresář viditelný v cíli (`"$D/hooks"`, `"$D/hooks/config"`, `"$D/settings.json"`, `cp settings.json
-    "$D/"`, `cp -r hooks "$D"`) je dál `deny` a zpráva u domyšlené cesty říká, že je to odhad hooku;
+    od 0.4.2 celá třída „cíl jen v proměnné nebo výrazu bez chráněného jména a chráněného adresáře" mlčí i s rekurzí, obsahem
+    adresáře, globem zdroje nebo adresářem jako zdrojem (`cp -r cfg/. "$D"`, `cp -r src "$D"`, `mv x.md "$D"`,
+    `Copy-Item cfg\* -Destination $d -Recurse`; `ZSIN-Q1 = B`, třídu rozhodla Amber `AOPT-O39`, GSD TASK-207; ℹ️ do 0.4.2 to
+    bylo `deny`, protože hook domyšlená jména pod cílem zkusil i v chráněných adresářích). Viditelné `hooks`, `config` nebo
+    `.claude` v cíli v jakékoli velikosti písmen (`"$D/hooks"`, `"$D/Config"`), chráněné jméno v cíli nebo složené se jménem
+    zdroje (`"$D/settings.json"`, `cp settings.json "$D/"`, `cp -r hooks "$D"`) a zástupný znak v cíli (`"$D/settings.js*"`)
+    jsou dál `deny` a zpráva u domyšlené cesty říká, že je to odhad hooku;
     `[IO.File]::…($p, …)` s cestou jen v proměnné.
     ⚠️ **Meze 0.3.0 k opravě ve verzi 0.4.3** (`Z117-Q29 = A`, Tom 2026-10-09; review `2026-10-09-review-amber-117-delta-05.md`;
     GSD TASK-161; ℹ️ do 0.3.1 tu stálo „0.3.1", pak „0.3.2", do 0.4.1 „0.4.1", do 0.4.2 „0.4.2" (GSD TASK-207) — vývojovou verzi 0.3.1, vydanou jako 0.4.0 (`A179-O19`), převzala oprava
