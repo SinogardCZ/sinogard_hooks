@@ -696,6 +696,12 @@ Invoke-Task117Rows 'secrets'
 Start-Case 'TASK-179 (fixtures/task179-secrets.json)'
 Invoke-Task117Rows 'secrets' 'task179'
 
+# --- TASK-207 (0.4.2): falesna zamitnuti kopie a presunu (odhady pod cilem, smycka "adresar neznamy", vyraz v cili) a cteni
+#     doslovneho `cd` (Z117-Q23 = A, ZSIN-Q1 = B). Pripady v tests/fixtures/task207-secrets.json; krok 0, cervena faze
+#     a mutanti v repu GSD docs/logs/mutants/task-207/.
+Start-Case 'TASK-207 (fixtures/task207-secrets.json)'
+Invoke-Task117Rows 'secrets' 'task207'
+
 # ZOPT-Q102 (0.3.1): zadny beh sady nevydal ask, zdroj ani vychozi konfigurace ask neznaji.
 Assert-NoAskVerdict
 
