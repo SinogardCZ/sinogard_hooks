@@ -3,6 +3,42 @@
 Formát vychází z [Keep a Changelog](https://keepachangelog.com/cs/1.1.0/);
 verzování je [semver](https://semver.org/lang/cs/).
 
+## [0.4.2] — 2026-12-29
+
+**GSD TASK-207: falešná zamítnutí kopie a přesunu v hooku `secrets` opravena.** Pokyn Toma 2026-12-29 (popis chyby od Amber
+projektu GBK), rozhodnutí Toma `ZSIN-Q1 = B` (2026-12-29); zadání Amber `2026-12-29-zadani-sinogard-042-kopie.md` s Doplňkem
+po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.4.1, `AOPT-O29`). Doklady: repo GSD
+`docs/logs/mutants/task-207/`, fixtura `tests/fixtures/task207-secrets.json` (pole `was` = verdikt 0.4.1).
+
+### Opraveno — kopie a přesun mimo chráněné soubory mlčí
+
+- **Domyšlená jména pod cílem** (sonda chráněných jmen při rekurzi, globu nebo obsahu adresáře) se do 0.4.1 posuzovala
+  relativně ke cwd hooku i v příkazu s `cd` — `cd W:/dev/projekt; cp -r cfg/. dist/` nebo `mv tasks/planned/x.md tasks/done/`
+  za `cd` byly `deny`, protože domyšlené `…/hooks/hooks.json` sedlo na vzor 0.3.0 „relativní cíl za `cd`". Od 0.4.2 se
+  doslovný `cd` čte (níž); domyšlené jméno pod cílem, který není chráněný, nic nezamítá.
+- **Smyčka „adresář cíle neznámý"** (cíl s proměnnou nebo výrazem a chráněným jménem → jméno se zkusí v `.claude/…`) šla
+  i přes domyšlená jména pod libovolným cílem — `Copy-Item a.txt "$s-a.txt"` i `cp "$S/a.txt" "$D/a.txt"` byly `deny`. Od 0.4.2
+  bere jen jména z příkazu (cíl a `<cíl>/<jméno zdroje>`) a domyšlená jména pod adresářem `hooks`, `config` nebo `.claude`.
+- **Proměnná nebo výraz v cíli** dělal do 0.4.1 neznámým i zdroj (`Copy-Item a.txt "$s-a.txt"` → sonda chráněných jmen).
+  Od 0.4.2 jen v pozičním argumentu, který je zdrojem; `Rename-Item` beze změny.
+- Zpráva zamítnutí u **domyšlené** cesty říká, že jde o odhad hooku (tvar `secrets.shapes.selfProtectGuess`); Id
+  (`selfProtect`) i verdikt zůstávají.
+
+### Změněno — změna verdiktu `deny` → ticho
+
+- **Cíl jen v proměnné s obsahem adresáře nebo rekurzí** (`ZSIN-Q1 = B`): `cp -r cfg/. "$D"`,
+  `Copy-Item cfg\* -Destination $d -Recurse`, `foreach ($n in $names) { Move-Item -LiteralPath (Join-Path $src $n)
+  -Destination $dst }` mlčí (README omezení 25 — kam míří proměnná, hook nevidí; mez
+  `cp x.json $T` platí od 0.3.0). Chráněné jméno nebo adresář viditelný v cíli (`"$D/hooks"`, `"$D/settings.json"`) je dál `deny`.
+- **Doslovný `cd` mimo nainstalovanou kopii** (`Z117-Q23 = A`, `S042-N1`): `cd W:/dev/x; cp x.json hooks/hooks.json` mlčí —
+  relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení). Ostatní `cd` (`pushd`,
+  relativní cíl, proměnná, `cd -`) a příkaz, který může adresář změnit skrytě, drží chování 0.3.0 (README omezení 25).
+
+### Čísla verzí
+
+Meze slíbené pro 0.4.2 v `[0.4.1]` se posouvají na 0.4.3 (TASK-190 / TASK-161). Oddíly `[0.4.1]` a starší se nepřepisují;
+README, `defaults.json` a komentáře skriptů nesou 0.4.3; mapa verzí v hlavičkách je `"0.3.2" = 0.4.3`.
+
 ## [0.4.1] — 2026-10-27
 
 **GSD TASK-195: nevynucené smazání lokální větve (`git branch -d`) bez zákazu; vynucené a vzdálené mazání dál `deny`.**

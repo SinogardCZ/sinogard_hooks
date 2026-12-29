@@ -357,7 +357,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
    v hooku `secrets` mlčel. `Start-Process git -ArgumentList 'reset','--hard'` (pole bez závorek, druhý poziční argument,
    zkratky `-f` / `-a`, `-Verb RunAs` před programem) gate od 0.3.0 složí (`A117-N18`).
    ⚠️ **Mez 0.3.0 — rozbor obalu NENÍ úplný** (`Z117-Q29 = A`, Tom 2026-10-09: vydat bez dalších oprav, zbytek po jednom
-   nálezu ve verzi 0.4.2 (GSD TASK-161) — ℹ️ do 0.3.1 tu stálo „0.3.1", pak „0.3.2", do 0.4.1 „0.4.1" (vydání 0.4.1 nese jen
+   nálezu ve verzi 0.4.3 (GSD TASK-161) — ℹ️ do 0.3.1 tu stálo „0.3.1", pak „0.3.2", do 0.4.1 „0.4.1", do 0.4.2 „0.4.2" (vydání 0.4.2 nese jen opravu kopie a přesunu, GSD TASK-207) (vydání 0.4.1 nese jen
    `git branch -d`, GSD TASK-195, `AOPT-O29`); vývojovou verzi 0.3.1 (vydanou jako 0.4.0,
    `A179-O19`) převzala oprava kontejneru, omezení 11, GSD TASK-179;
    review `2026-10-09-review-amber-117-delta-05.md`). Výčet výše jmenuje tvary, které se rozeberou;
@@ -730,6 +730,16 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     (`.claude/plugins/` v absolutní cestě, nebo `hooks/` právě běžícího pluginu), ne disk: junction ani symlink hook
     nerozpozná; existující jméno 8.3 (`CLAUDE~1`) rozvine `GetFullPath`, takže se pozná (změřila Amber, `A117-N11`).
     Zápis do vývojového klonu, který neběží, se neptá — chrání ho sady, review a tag.
+    **Relativní cíl v příkazu, který mění adresář** (od 0.4.2, GSD TASK-207; `Z117-Q23 = A`): doslovný `cd` / `chdir` /
+    `Set-Location` / `sl` s absolutním cílem (`cd W:/dev/x`, v Bashi i `cd /w/dev/x`) se přečte a relativní cíl se posoudí
+    vůči **každému** adresáři, kde může příkaz skončit — cwd hooku i cíl každého takového `cd` (sjednocení: `cd` v subshellu,
+    v rouře, v podmínce i `cd`, který selže, nic neskryje). `cd W:/dev/x; cp x.json hooks/hooks.json` proto mlčí,
+    `cd <kopie pluginu>; cp x.json hooks/hooks.json` je `deny`. Jakýkoli jiný `cd` — `pushd` / `popd`, relativní cíl (`cd ..`),
+    `cd -`, `~`, proměnná, `cd..` PowerShellu — a příkaz, který může adresář změnit skrytě (`eval`, `iex`, `source`, funkce,
+    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné), drží chování 0.3.0: relativní `hooks/hooks.json` a
+    `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo to i pro každý doslovný `cd`. ⚠️ **Mez:** změnu adresáře,
+    jejíž slovo v textu nestojí (`iex "Set-Location …"` bez jiného `cd`, `cd..` PowerShellu jako jediná změna), hook
+    nevidí — i v 0.4.1.
     **Cíl kopie / přesunu / přejmenování je od 0.3.0 zápis** (`Z117-Q25`; do 0.3.0 díra — `cp x .claude/settings.json`
     mlčel): `-Destination` (i zkratky a `-Destination:`), `-t` / `--target-directory`, jinak poslední poziční argument;
     adresářový cíl se skládá se jménem zdroje; když jméno zdroje určit nejde (glob, celý adresář, rekurze `-r`/`-a`/
@@ -755,10 +765,14 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     `(Join-Path …)` a `cmd /c copy|move` (obal se rozebere, omezení 1). Cíl, jehož adresář je proměnná nebo výraz a jméno
     chráněné (`Copy-Item x (Join-Path $d settings.json)`), = `ask` (fail-closed).
     ⚠️ **Mez, která zůstává:** skládání příkazů — `ls cfg/* | xargs cp -t .claude`, `find … -exec cp {} .claude/ \;`
-    (`A117-N25`; mimo `Z117-Q27`, rozhodla Amber `A117-O11`); cíl celý v proměnné bez chráněného jména (`cp x.json $T`);
+    (`A117-N25`; mimo `Z117-Q27`, rozhodla Amber `A117-O11`); cíl celý v proměnné bez chráněného jména (`cp x.json $T`) —
+    od 0.4.2 i s obsahem adresáře nebo rekurzí (`cp -r cfg/. "$D"`, `Copy-Item cfg\* -Destination $d -Recurse`; `ZSIN-Q1 = B`,
+    GSD TASK-207; ℹ️ do 0.4.2 to bylo `deny`, protože hook domyšlená jména pod cílem zkusil i v chráněných adresářích).
+    Chráněné jméno nebo adresář viditelný v cíli (`"$D/hooks"`, `"$D/hooks/config"`, `"$D/settings.json"`, `cp settings.json
+    "$D/"`, `cp -r hooks "$D"`) je dál `deny` a zpráva u domyšlené cesty říká, že je to odhad hooku;
     `[IO.File]::…($p, …)` s cestou jen v proměnné.
-    ⚠️ **Meze 0.3.0 k opravě ve verzi 0.4.2** (`Z117-Q29 = A`, Tom 2026-10-09; review `2026-10-09-review-amber-117-delta-05.md`;
-    GSD TASK-161; ℹ️ do 0.3.1 tu stálo „0.3.1", pak „0.3.2", do 0.4.1 „0.4.1" — vývojovou verzi 0.3.1, vydanou jako 0.4.0 (`A179-O19`), převzala oprava
+    ⚠️ **Meze 0.3.0 k opravě ve verzi 0.4.3** (`Z117-Q29 = A`, Tom 2026-10-09; review `2026-10-09-review-amber-117-delta-05.md`;
+    GSD TASK-161; ℹ️ do 0.3.1 tu stálo „0.3.1", pak „0.3.2", do 0.4.1 „0.4.1", do 0.4.2 „0.4.2" (GSD TASK-207) — vývojovou verzi 0.3.1, vydanou jako 0.4.0 (`A179-O19`), převzala oprava
     kontejneru, omezení 11, GSD TASK-179):
     odkaz nebo junction vytvořený **na místě** chráněného adresáře, kopie metodou souborového objektu a složená cesta
     (`Join-Path`) u jiných zápisových příkazů než rodiny kopie (`A117-N32`); zápis chráněného souboru stahovacím,
@@ -805,14 +819,14 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
       regresi. Celý subshell v jednom úlomku (`(git reset --hard)`, `( … ) > log`, i se slepeným `(git reset --hard)>/dev/null`)
       se rozebere. Patří sem i **`)` slepená s přesměrováním bez mezery** na posledním příkazu rozděleného subshellu
       (`(cd x && git reset --hard)>/dev/null`, CR-AF2, díra 0.3.0, odloženo `A179-O13`). Oprava je hloubka `( )` ve
-      skeneru (CR-AF5) ve verzi 0.4.2 (GSD TASK-190), s vysokou prioritou. Do té doby piš příkazy bez subshellu (`cd x && git status`).
+      skeneru (CR-AF5) ve verzi 0.4.3 (GSD TASK-190), s vysokou prioritou. Do té doby piš příkazy bez subshellu (`cd x && git status`).
       Starou cestou 0.3.0 jde i celý subshell, jehož konec `Find-CloseParen` nenajde: ANSI-C `$'…'` uvnitř, vnořený
       subshell `((…) )` podobný aritmetice, uvozovky vnořené v `$( … )` (CR-AJ5, CR-AK1, CR-AK2).
     - **Přesměrování celého subshellu se do vnitřního příkazu nepřenáší** (jako v 0.3.0): `(psql) < drop.sql` rozebere
       `psql` bez `< drop.sql`, takže projde tichem bez řádku auditu `sqlFromFile`. Rozhodnutí je stejné jako u
-      `psql < drop.sql` (ticho), chybí jen řádek auditu. Oprava s tokenizérem ve verzi 0.4.2.
-    - **Oprava:** jeden tokenizér Bashe pro skener, prefix, `Split-Arguments` i obaly ve verzi 0.4.2 (GSD TASK-190; do
-      `A179-O19` značeno 0.3.2, do GSD TASK-195 0.4.1). Kola `/code-review`
+      `psql < drop.sql` (ticho), chybí jen řádek auditu. Oprava s tokenizérem ve verzi 0.4.3.
+    - **Oprava:** jeden tokenizér Bashe pro skener, prefix, `Split-Arguments` i obaly ve verzi 0.4.3 (GSD TASK-190; do
+      `A179-O19` značeno 0.3.2, do GSD TASK-195 0.4.1, do GSD TASK-207 0.4.2). Kola `/code-review`
       10–13 ukázala, že doplňování gramatiky po konstrukcích nekonverguje.
 28. **Příkaz na cizím stroji a mazání větve — co pravidla 0.4.0 vidí a co ne** (GSD TASK-179, `A179-O17`, `A179-O18`,
     `A179-O20`). `ssh` / `plink` s příkazem (pozičním, `-o RemoteCommand=…`, `plink -m soubor`, heredoc, here-string,
@@ -835,7 +849,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     (`bash -c "< cmds.sh ssh host"`) se nevidí (0.3.0 také). `ssh -F <konfigurace>` a `~/.ssh/config` mohou nést
     `RemoteCommand` nebo `ProxyCommand` — soubor hook nečte, takže `ssh -F ./cfg host` i `ssh alias` s příkazem
     v konfiguraci mlčí (`deny` každého `-F` by zakázal běžnou práci); **roura do ssh bez příkazu** (`cat cmds.sh | ssh
-    host`) mlčí — list ssh o rouře nic neví, oprava s tokenizérem 0.4.2 (GSD TASK-190). Mazání větve: od 0.4.1 omezení 29.
+    host`) mlčí — list ssh o rouře nic neví, oprava s tokenizérem 0.4.3 (GSD TASK-190). Mazání větve: od 0.4.1 omezení 29.
     ℹ️ Do 0.4.1 tu stálo *„Mazání větve (`git branch -d|-D`, `--delete` i zkratky `--d…`) = `deny`. **Cena** vzoru z 0.3.0:
     pomlčkové slovo s `d` kdekoli za `git branch`, i jako hodnota volby (`git branch --sort -committerdate`), je `deny` —
     náhrada `--sort=-committerdate`."*
@@ -848,7 +862,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     stejný vzor s `*` dává jen audit `wildcardName` (`cat docs/[a-z][a-z]*.toml` ~ `secrets.toml`). **Meze:** nadmnožina
     nevidí příponu klíče uvnitř jména — `cat key.p[a-z][a-z]` (676 kandidátů) mlčí stejně jako `cat key.p??` (mez 9);
     třída `[[:alpha:]]` se k pravidlu cesty nedostane (příčina v rozboru tokenu nezjištěna) a mlčí. Převod skupin na regex
-    globu = 0.4.2 (GSD TASK-190).
+    globu = 0.4.3 (GSD TASK-190).
 29. **Mazání větve — co pravidlo 0.4.1 povolí a co ne** (GSD TASK-195; Tom `Z179-Q1 = B` 2026-10-25, `ZOPT-Q108 = A`
     2026-10-27). `git branch` se rozebírá po slovech (`Test-GitBranchRule` v `gate.ps1`, ne regex nad textem).
     - **Mlčí + audit `gate:gitBranchDeleteMerged`** (politika `gate.decisions.gitBranchDeleteMerged`, výchozí `audit`,
@@ -871,10 +885,10 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
       za `-u` je zbytek slova hodnota. **Mazání s `-c` / `--config-env`** = `deny`
       (`branch.<jméno>.remote` / `.merge` mění, do čeho git sloučenost kontroluje). **Mez:** tentýž klíč z prostředí
       v tomtéž příkazu (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` před příkazem, za `env` i `$env:…` v PowerShellu) hook
-      nevidí a `-d` mlčí; kandidát pro 0.4.2 (`/code-review` CR1-5, Grace S041-N15). **Mez:** rozvinutelná hodnota
+      nevidí a `-d` mlčí; kandidát pro 0.4.3 (`/code-review` CR1-5, Grace S041-N15). **Mez:** rozvinutelná hodnota
       `-c` / `--config-env` (proměnná, substituce) se nečte — alias (`alias.<jméno>`) ani `remote.<jméno>.mirror` /
       `.push` definované takto hook nevidí a pravidla podpříkazu mlčí (doslovné tvary jsou `deny`; i v 0.4.0); oprava
-      0.4.2 (Grace S041-N18).
+      0.4.3 (Grace S041-N18).
       Chráněná větev = `deny` s id `gitBranchDeleteProtected`.
     - **Před podpříkazem gitu (všechna git pravidla — `branch`, `push`, `reset`, `clean`, `stash`, `checkout`, `restore`;
       Grace S041-N14, Amber `AOPT-O31`, `AOPT-O32`):** globální přepínače se přeskočí podle tabulky gitu 2.50 (`git.html`
@@ -916,7 +930,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
       konfigurace z prostředí (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`) a z konfiguračního
       souboru repa (i `branch.<jméno>.merge` u `git branch -d`) se nevidí;
       proměnná ve slovech `git push` (`git push $F origin x`) se jako přepínač nečte (mez byla už v 0.4.0; kandidát
-      pro 0.4.2, `/code-review` CR1-4).
+      pro 0.4.3, `/code-review` CR1-4).
 
 ---
 
