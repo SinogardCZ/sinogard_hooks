@@ -732,13 +732,16 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     Zápis do vývojového klonu, který neběží, se neptá — chrání ho sady, review a tag.
     **Relativní cíl v příkazu, který mění adresář** (od 0.4.2, GSD TASK-207; `Z117-Q23 = A`): doslovný `cd` / `chdir` /
     `Set-Location` / `sl` s absolutním cílem (`cd W:/dev/x`, v Bashi i `cd /w/dev/x`) se přečte a relativní cíl se posoudí
-    vůči **každému** adresáři, kde může příkaz skončit — cwd hooku i cíl každého takového `cd` (sjednocení: `cd` v subshellu,
-    v rouře, v podmínce i `cd`, který selže, nic neskryje). `cd W:/dev/x; cp x.json hooks/hooks.json` proto mlčí,
-    `cd <kopie pluginu>; cp x.json hooks/hooks.json` je `deny`. Jakýkoli jiný `cd` — `pushd` / `popd`, relativní cíl (`cd ..`),
-    `cd -`, `~`, proměnná, `cd..` PowerShellu — a příkaz, který může adresář změnit skrytě (`eval`, `iex`, `source`, funkce,
-    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné i za `if` / `!` / `time` / obalem a hlava příkazu jako glob nebo skupina, `InvokeScript(`, slovo změny adresáře
-    zapsané s escape nebo uvozovkou, jméno s modulem, volání .NET, přemapovaný disk — `New-PSDrive`, `subst`, `net use`),
-    drží chování 0.3.0: relativní `hooks/hooks.json` a `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo chování
+    vůči **každému** adresáři, kde může příkaz skončit — cwd hooku i cíl každého takového `cd` (sjednocení: `cd` v podmínce
+    `&&` / `||` i `cd`, který selže, nic neskryje). `cd W:/dev/x; cp x.json hooks/hooks.json` proto mlčí,
+    `cd <kopie pluginu>; cp x.json hooks/hooks.json` je `deny`. **Čte se jen příkaz z povoleného výčtu** (`AOPT-O44`):
+    statementy oddělené `;`, `&&`, `||` a koncem řádku, každý s prostým názvem příkazu na začátku (ne `eval`, `source`, `exec`,
+    `env`, `sudo`, `xargs`, `time`, shell, `iex`, `Invoke-Command`, `Start-Process`, `New-PSDrive`, `subst`, `pushd` …) a
+    argumenty se slovy, uvozovkami, globem, proměnnou a přesměrováním; bez závorek, složených závorek, roury, samostatného `&`,
+    zpětného apostrofu, v PowerShellu bez `@`, `[ ]` a `::`, v Bashi bez `\`, `#`, `<<` a substituce. **Doslovný `cd` uvnitř
+    závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1** (`AOPT-O45`). Jakýkoli jiný `cd` (`pushd` / `popd`,
+    relativní cíl, `cd -`, `~`, proměnná, `cd..` PowerShellu) a každý příkaz mimo výčet drží chování 0.3.0: relativní
+    `hooks/hooks.json` a `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo chování
     0.3.0 pro každý doslovný `cd`. ⚠️ **Meze (i v 0.4.1; kandidáti 0.4.3, GSD TASK-161, `AOPT-O43`):** změnu adresáře, jejíž
     slovo v textu nestojí (`iex "Set-Location …"` bez jiného `cd`, `cd..` PowerShellu jako jediná změna), hook nevidí;
     v nejistém příkazu se relativní cíl posoudí jen vůči cwd hooku — mimo `hooks/hooks.json` a `hooks/config/*` (např.

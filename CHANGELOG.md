@@ -39,11 +39,12 @@ po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.
   dál `deny` (`AOPT-O41`).
 - **Doslovný `cd` mimo nainstalovanou kopii** (`Z117-Q23 = A`, `S042-N1`): `cd W:/dev/x; cp x.json hooks/hooks.json` mlčí —
   relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení; totéž sonda `.claude/…`
-  pod kořenem projektu a domovem — `cd W:/dev; cp -r sablona/. projekt` je `deny`, `AOPT-O40`). Ostatní `cd` (`pushd`,
-  relativní cíl, proměnná, `cd -`) a příkaz, který může adresář změnit skrytě, drží chování 0.3.0 (README omezení 25) — mezi
-  ně patří i slovo změny adresáře zapsané s escape nebo uvozovkou, jméno s modulem, volání .NET, přemapovaný disk a v Bashi
-  příkaz z proměnné za `!` / `time` / `{` / obalem, hlava příkazu jako glob nebo skupina, `InvokeScript(` a podobná volání (`/code-review` kolo 1 CR-1, CR-3, CR-4, kolo 2 CR-10, CR-11); kořen a domov se poznají
-  i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2).
+  pod kořenem projektu a domovem — `cd W:/dev; cp -r sablona/. projekt` je `deny`, `AOPT-O40`). Čte se jen příkaz
+  z **povoleného výčtu** (`AOPT-O44`; README omezení 25): statementy z prostých příkazů oddělené `;`, `&&`, `||`. Doslovný
+  `cd` uvnitř závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1 (`AOPT-O45`). Ostatní `cd` (`pushd`, relativní
+  cíl, proměnná, `cd -`) a každý příkaz mimo výčet drží chování 0.3.0. Výčet nahradil seznam zakázaných konstrukcí
+  z `/code-review` kol 1 a 2 (CR-1, CR-3, CR-4, CR-9 – CR-11: tvar vedle doslovného `cd`, který hook četl špatně); kořen
+  a domov se poznají i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2).
 
 ### Známé meze → 0.4.3
 
