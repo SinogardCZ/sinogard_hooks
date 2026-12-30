@@ -51,7 +51,7 @@ po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.
 Díry, které má i 0.4.1 a které 0.4.2 neopravuje (`AOPT-O36`, `AOPT-O43`; README omezení 25; fixtura `task207-secrets.json`
 skupiny CR-5 až CR-8, CR-2b, CR-4b s verdiktem 0.4.1): nejistý příkaz drží jen cwd hooku (CR-5), tělo obalu nedědí adresář
 vnějšího `cd` (CR-6), cíl zápisu Git Bash `/x/…` se nepřevádí na `X:/…` (CR-7), jméno zdroje s proměnnou do chráněného
-adresáře (CR-8), kořen projektu jako výraz bez `$` (CR-2b), příkaz za `then` (CR-4b), relativní `.env.*` za doslovným `cd` se posoudí jako trackovaný podle cwd hooku (CR-12); dlouhý příkaz (desítky KB) hook nedoběhne do timeoutu 10 s (CR-17, změřeno i nad 0.4.1: 40 KB ≈ 33 s); `"cd"`, `cd..`, `cd/d` a `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu (i `bash.exe`, `sh.exe`) nedědí vnější `cd` (CR-19, rozšíření CR-6); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20). Kandidáti GSD TASK-161.
+adresáře (CR-8), kořen projektu jako výraz bez `$` (CR-2b), příkaz za `then` (CR-4b), relativní `.env.*` za doslovným `cd` se posoudí jako trackovaný podle cwd hooku (CR-12); dlouhý příkaz (desítky KB) hook nedoběhne do timeoutu 10 s (CR-17, změřeno i nad 0.4.1: 40 KB ≈ 33 s; → 0.4.3 (první položka), `ZSIN-Q3 = A`); `"cd"`, `cd..`, `cd/d` a `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu (i `bash.exe`, `sh.exe`) nedědí vnější `cd` (CR-19, rozšíření CR-6); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20). Kandidáti GSD TASK-161.
 
 ### Čísla verzí
 
