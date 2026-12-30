@@ -197,12 +197,13 @@ $script:CwdAllowDenyHeads = @(
 function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
     $t = [string]$Command
     if ($t.Contains('`')) { return $false }
+    # /code-review kolo 3 CR-13, CR-14: znak mimo ASCII (PowerShell bere typograficke uvozovky a pomlcky jako ' " -) a `^`
+    # (escape cmd) - hook je necte jako shell, proto mimo vycet.
+    if ($t -match '[^\x00-\x7F]' -or $t.Contains('^')) { return $false }
     if ($IsBash) {
         if ($t.Contains('<<')) { return $false }
-        foreach ($m in [regex]::Matches($t, '\$')) {
-            $rest = $t.Substring($m.Index + 1)
-            if ($rest -notmatch '^([A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})') { return $false }
-        }
+        # /code-review kolo 3 CR-17: jeden pruchod regexem (drive Substring za kazdym `$` = kvadraticky cas nad dlouhym prikazem)
+        if ([regex]::IsMatch($t, '\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})')) { return $false }
     } else {
         if ($t.Contains('@') -or $t.Contains('::')) { return $false }
     }
@@ -253,7 +254,7 @@ function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
     if ($i -ge $n -or ($Text[$i] -ne ' ' -and $Text[$i] -ne "`t")) { return $null }
     while ($i -lt $n -and ($Text[$i] -eq ' ' -or $Text[$i] -eq "`t")) { $i++ }
     if (-not $IsBash) {
-        $pm = [regex]::Match($Text.Substring($i), '^(?i)-(path|literalpath|lp)[ \t]+')
+        $pm = $script:CwdPathParamRegex.Match($Text, $i)
         if ($pm.Success) { $i += $pm.Length }
     }
     if ($i -ge $n) { return $null }
@@ -284,7 +285,53 @@ function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
     } elseif (-not $p.StartsWith('/')) {
         return $null
     }
-    return (Get-AbsoluteNormalPath $p)
+    # /code-review kolo 3 CR-13 - CR-15: citelny je jen cil z pismen, cislic, mezery a `. _ - / :` (bez `~` kratkeho jmena 8.3,
+    # `^`, typografickych uvozovek), ktery na disku nemiri jinam, nez jak je napsany (Test-CwdTargetPlain).
+    if ($p -notmatch '^[A-Za-z0-9 ._/:\-]+$') { return $null }
+    $abs = Get-AbsoluteNormalPath $p
+    if (-not (Test-CwdTargetPlain $abs)) { return $null }
+    return $abs
+}
+
+# /code-review kolo 3 CR-15: cil `cd` jinym pravopisem tehoz adresare (kratke jmeno 8.3, junction / symlink, disk `subst`,
+# sitovy disk) by relativni zapis posoudil mimo chraneny vzor - v 0.4.1 ho drzel stav "nejiste". Cil je citelny, jen kdyz
+# kazda EXISTUJICI cast cesty ma na disku presne toto jmeno (vycet slozky rodice; jmeno 8.3 vrati dlouhe jmeno) a neni bodem
+# reparse, a disk neni `subst` ani sitovy. Neexistujici cast konci kontrolu (`cd` do ni selze; mnozina drzi i cwd hooku).
+$script:CwdPathParamRegex = [regex]::new('\G(?i)-(path|literalpath|lp)[ \t]+')
+$script:CwdSubstDrives = $null
+function Test-CwdTargetPlain([string]$Abs) {
+    if ([System.IO.Path]::DirectorySeparatorChar -ne '\') { $segs = @($Abs.TrimStart('/').Split('/')); $cur = '/' }
+    else {
+        if ($Abs -notmatch '^([A-Za-z]):') { return $false }
+        $drive = $Matches[1].ToUpperInvariant()
+        try {
+            $di = New-Object System.IO.DriveInfo ($drive + ':')
+            if ($di.DriveType -eq [System.IO.DriveType]::Network) { return $false }
+        } catch { return $false }
+        if ($null -eq $script:CwdSubstDrives) {
+            $script:CwdSubstDrives = @()
+            $exe = Join-Path ([string]$env:SystemRoot) 'System32\subst.exe'
+            if (Test-Path -LiteralPath $exe) {
+                $script:CwdSubstDrives = @(& $exe 2>$null | ForEach-Object { if ([string]$_ -match '^([A-Za-z]):') { $Matches[1].ToUpperInvariant() } })
+            }
+        }
+        if (@($script:CwdSubstDrives) -contains $drive) { return $false }
+        $segs = @($Abs.Substring(2).TrimStart('/').Split('/'))
+        $cur = $drive + ':\'
+    }
+    foreach ($s in $segs) {
+        if ($s -eq '' -or $s -eq '.') { continue }
+        if ($s -eq '..') { return $false }
+        $next = Join-Path $cur $s
+        if (-not (Test-Path -LiteralPath $next)) { return $true }
+        try {
+            $hits = @([System.IO.Directory]::GetFileSystemEntries($cur, $s) | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+            if (@($hits | Where-Object { $_ -ieq $s }).Count -eq 0) { return $false }
+            if (([System.IO.File]::GetAttributes($next) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        } catch { return $false }
+        $cur = $next
+    }
+    return $true
 }
 
 # Kde muze prikaz zapisovat relativni cestou (GSD TASK-207, 0.4.2). Bez slova `cd` (Test-CwdChange) = cwd hooku, jako drive.
@@ -801,6 +848,15 @@ $script:AncestorProbe = @('.claude/settings.json', '.claude/settings.local.json'
 function Test-RootOrHomeDir([string]$Dir) {
     $d = ((([string]$Dir) -replace '\\', '/').Trim('"', "'")).TrimEnd('/')
     if ($d -eq '' -or $d -match '^\.(/\.)*$') { return $true }
+    # /code-review kolo 3 CR-16: `"$HOME/."`, `"${HOME}/./"` - casti `.` za promennou se zahodi (tvar je pak `$HOME`); `..` za
+    # promennou korene / domova = jako koren (sonda `.claude/...`; 0.4.1 tu zamitala smycka "adresar neznamy").
+    if ($d -match '^[\$%~]' -and $d.Contains('/')) {
+        $vs = @($d.Split('/'))
+        $vh = Test-RootOrHomeDir ([string]$vs[0])
+        $rest = @($vs | Select-Object -Skip 1 | Where-Object { $_ -ne '' -and $_ -ne '.' })
+        if ($vh -and @($rest | Where-Object { $_ -eq '..' }).Count -gt 0) { return $true }
+        if ($vh -and $rest.Count -eq 0) { return $true }
+    }
     if ($d -match '^(?i)(~|\$home|\$\{home\}|\$env:(userprofile|home|claude_project_dir)|%userprofile%|\$\{?claude_project_dir\}?)$') { return $true }
     # /code-review kolo 1 CR-2: aktualni adresar a domov dalsimi tvary s `$` / `%` (`$PWD`, `$(pwd)`, Bash `$USERPROFILE`, `%CD%`) -
     # do 0.4.1 je zamitala smycka "adresar neznamy" (odhad pod `$`-adresarem -> `.claude/...`), od 0.4.2 je musi poznat tady.
