@@ -736,10 +736,18 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     v rouře, v podmínce i `cd`, který selže, nic neskryje). `cd W:/dev/x; cp x.json hooks/hooks.json` proto mlčí,
     `cd <kopie pluginu>; cp x.json hooks/hooks.json` je `deny`. Jakýkoli jiný `cd` — `pushd` / `popd`, relativní cíl (`cd ..`),
     `cd -`, `~`, proměnná, `cd..` PowerShellu — a příkaz, který může adresář změnit skrytě (`eval`, `iex`, `source`, funkce,
-    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné), drží chování 0.3.0: relativní `hooks/hooks.json` a
-    `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo to i pro každý doslovný `cd`. ⚠️ **Mez:** změnu adresáře,
-    jejíž slovo v textu nestojí (`iex "Set-Location …"` bez jiného `cd`, `cd..` PowerShellu jako jediná změna), hook
-    nevidí — i v 0.4.1.
+    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné i za `if` / `!` / `time` / obalem, slovo změny adresáře
+    zapsané s escape nebo uvozovkou, jméno s modulem, volání .NET, přemapovaný disk — `New-PSDrive`, `subst`, `net use`),
+    drží chování 0.3.0: relativní `hooks/hooks.json` a `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo chování
+    0.3.0 pro každý doslovný `cd`. ⚠️ **Meze (i v 0.4.1; kandidáti 0.4.3, GSD TASK-161, `AOPT-O43`):** změnu adresáře, jejíž
+    slovo v textu nestojí (`iex "Set-Location …"` bez jiného `cd`, `cd..` PowerShellu jako jediná změna), hook nevidí;
+    v nejistém příkazu se relativní cíl posoudí jen vůči cwd hooku — mimo `hooks/hooks.json` a `hooks/config/*` (např.
+    `hooks/scripts/…` pod kořenem běžícího pluginu) se doslovný cíl `cd` vedle nečitelného `cd` neuplatní (CR-5); tělo
+    obalu (`bash -c "…"`, `pwsh -Command "…"`) se čte bez adresáře vnějšího `cd` (CR-6); cíl zápisu v Bashi ve tvaru
+    Git Bash `/x/…` se na disk `X:/…` nepřevádí (jen cíl `cd`, CR-7); jméno zdroje s proměnnou (`cfg/$N`) se bere jako
+    doslovné jméno, i když kopie míří do chráněného adresáře (CR-8); rekurzivní kopie do kořene projektu zapsaného výrazem
+    bez `$` (`-Destination (Get-Location)`) se jako kořen nepozná (CR-2b); příkaz za `then` v Bashi se jako příkaz kopie
+    nečte (CR-4b).
     **Cíl kopie / přesunu / přejmenování je od 0.3.0 zápis** (`Z117-Q25`; do 0.3.0 díra — `cp x .claude/settings.json`
     mlčel): `-Destination` (i zkratky a `-Destination:`), `-t` / `--target-directory`, jinak poslední poziční argument;
     adresářový cíl se skládá se jménem zdroje; když jméno zdroje určit nejde (glob, celý adresář, rekurze `-r`/`-a`/

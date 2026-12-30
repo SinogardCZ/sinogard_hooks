@@ -179,8 +179,32 @@ $script:CwdHiders = @(
     '(^|[\s;&|({])[&.]\s*[\$\(]',
     '(?i)(^|[^\w\-])(invoke-command|icm)(\s|$)',
     '(?i)\.invoke(returnasis)?\s*\(',
-    '(?i)\[scriptblock\]'
+    '(?i)\[scriptblock\]',
+    # /code-review kolo 1 CR-3: premapovany disk (`New-PSDrive`, `subst`, `net use`) meni, kam doslovny cil `X:/` miri.
+    '(?i)(^|[^\w\-])(new-psdrive|ndr|mount|subst)(\s|$)',
+    '(?i)(^|[^\w\-])net(\.exe)?\s+use(\s|$)'
 )
+# /code-review kolo 1 CR-1: zmena adresare, jejiz slovo $script:CwdWordPattern nepozna - slovo s escape / uvozovkou pred nim
+# nebo uvnitr (Bash `\cd`, `c''d`, PowerShell ``Set-Loc`ation``), jmeno s modulem (`...Management\Set-Location`) a volani .NET
+# (`SessionState.Path.SetLocation(`, `SetCurrentDirectory`, `CurrentDirectory =`). Kterykoli z nich = NEJISTE.
+$script:CwdWords = @('cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl', 'push-location', 'pop-location')
+$script:CwdObfuscatedWordPattern = '(?i)(?<![\w.\-/:$@%])[''"`\\]*(' + ((@($script:CwdWords) | ForEach-Object {
+    ((([string]$_).ToCharArray()) | ForEach-Object { [regex]::Escape([string]$_) }) -join '[''"`\\]*' }) -join '|') + ')[''"`\\]*(?![\w\-])'
+$script:CwdObfuscatedOther = @(
+    '(?i)[\w.]\\(cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)(?![\w\-])',
+    '(?i)\.(setlocation|pushlocation|poplocation)\s*\(',
+    '(?i)setcurrentdirectory|currentdirectory\s*='
+)
+function Test-CwdObfuscated([string]$Command) {
+    foreach ($m in [regex]::Matches($Command, $script:CwdObfuscatedWordPattern)) {
+        if ($m.Value.IndexOfAny([char[]]@([char]39, [char]34, [char]96, [char]92)) -ge 0) { return $true }
+    }
+    foreach ($p in $script:CwdObfuscatedOther) { if ([regex]::IsMatch($Command, $p)) { return $true } }
+    return $false
+}
+# /code-review kolo 1 CR-4: slova Bashe, za kterymi stoji dalsi prikaz (`if $C`, `! $C`, `time $C`, `{ $C; }`).
+$script:BashCommandPrefixWords = @('if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', '{', '(', 'exec',
+                                   'builtin', 'command', 'nohup', 'env', 'sudo', 'nice', 'timeout', 'xargs', 'coproc')
 
 # Cil `cd` za pozici $Start (hned za slovem prikazu), nebo $null = necitelny. Citelny je jen JEDEN doslovny ABSOLUTNI cil bez
 # expanze (promenna, glob, `~`, substituce, prepinac, `-`), za kterym konci statement. Na Windows je absolutni jen `X:/...`;
@@ -234,29 +258,42 @@ function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
 # do 0.4.1 - `cd`, ktery hook necte, se nikdy nezahazuje.
 function Get-CwdReading([string]$Command) {
     $base = [string]$script:Cwd
-    $unsure = @{ Uncertain = $true; Set = @($base) }
-    if (-not (Test-CwdChange $Command)) { return @{ Uncertain = $false; Set = @($base) } }
-    if (Test-NamingDisqualified $Command) { return $unsure }
-    foreach ($h in $script:CwdHiders) { if ([regex]::IsMatch($Command, $h)) { return $unsure } }
+    $obfuscated = Test-CwdObfuscated $Command
+    if (-not (Test-CwdChange $Command) -and -not $obfuscated) { return @{ Uncertain = $false; Set = @($base) } }
+    $uncertain = $obfuscated
+    if (Test-NamingDisqualified $Command) { $uncertain = $true }
+    foreach ($h in $script:CwdHiders) { if ([regex]::IsMatch($Command, $h)) { $uncertain = $true } }
     $isBash = ($script:ToolName -eq 'Bash')
     if ($isBash) {
         foreach ($sub in (Split-CommandLine $Command)) {
             $argv = Split-Arguments $sub
-            if ($argv.Count -eq 0) { continue }
-            $head = [string]$argv[0]
-            if (($head -eq 'builtin' -or $head -eq 'command') -and $argv.Count -gt 1) { $head = [string]$argv[1] }
-            if ($head.StartsWith('$') -or $head.StartsWith('`')) { return $unsure }
+            $k = 0
+            # prirazeni pred prikazem (`X=1 $C`) a slova, za kterymi stoji dalsi prikaz, se preskoci (CR-4)
+            $wrapped = $false
+            while ($k -lt $argv.Count -and (($script:BashCommandPrefixWords -contains ([string]$argv[$k])) -or
+                   ([string]$argv[$k]) -match '^[A-Za-z_][A-Za-z0-9_]*=')) {
+                if (@('exec', 'builtin', 'command', 'nohup', 'env', 'sudo', 'nice', 'timeout', 'xargs', 'time', 'coproc') -contains ([string]$argv[$k])) { $wrapped = $true }
+                $k++
+            }
+            if ($k -ge $argv.Count) { continue }
+            $head = ([string]$argv[$k]).TrimStart('(', '{', '!')
+            if ($head.StartsWith('$') -or $head.StartsWith('`')) { $uncertain = $true }
+            # za obalem (`timeout 5 $C`, `env -i $C`) muze prikaz z promenne stat i za prepinacem nebo hodnotou
+            if ($wrapped) { for ($q = $k; $q -lt $argv.Count; $q++) { if (([string]$argv[$q]) -match '^[\$`]') { $uncertain = $true } } }
         }
     }
     $set = New-Object System.Collections.ArrayList
     [void]$set.Add($base)
     foreach ($m in [regex]::Matches($Command, $script:CwdWordPattern)) {
         $word = $m.Groups[1].Value.ToLowerInvariant()
-        if (@('cd', 'chdir', 'set-location', 'sl') -notcontains $word) { return $unsure }
+        if (@('cd', 'chdir', 'set-location', 'sl') -notcontains $word) { $uncertain = $true; continue }
         $target = Read-CwdTarget $Command ($m.Index + $m.Length) $isBash
-        if ($null -eq $target -or $target -eq '') { return $unsure }
+        if ($null -eq $target -or $target -eq '') { $uncertain = $true; continue }
         [void]$set.Add($target)
     }
+    # Nejiste cteni = jen cwd hooku, jako do 0.4.1 (doslovne cile vedle necitelneho `cd` se nedrzi - mez README 25,
+    # /code-review kolo 1 CR-5, kandidat 0.4.3, AOPT-O43).
+    if ($uncertain) { return @{ Uncertain = $true; Set = @($base) } }
     return @{ Uncertain = $false; Set = @($set) }
 }
 
@@ -751,6 +788,10 @@ function Test-RootOrHomeDir([string]$Dir) {
     $d = ((([string]$Dir) -replace '\\', '/').Trim('"', "'")).TrimEnd('/')
     if ($d -eq '' -or $d -match '^\.(/\.)*$') { return $true }
     if ($d -match '^(?i)(~|\$home|\$\{home\}|\$env:(userprofile|home|claude_project_dir)|%userprofile%|\$\{?claude_project_dir\}?)$') { return $true }
+    # /code-review kolo 1 CR-2: aktualni adresar a domov dalsimi tvary s `$` / `%` (`$PWD`, `$(pwd)`, Bash `$USERPROFILE`, `%CD%`) -
+    # do 0.4.1 je zamitala smycka "adresar neznamy" (odhad pod `$`-adresarem -> `.claude/...`), od 0.4.2 je musi poznat tady.
+    # Tvar bez `$` / `%` (`(Get-Location)`) 0.4.1 propoustela - mez README 25, kandidat 0.4.3 (AOPT-O43).
+    if ($d -match '^(?i)(\$\{?pwd\}?|\$env:pwd|\$\((pwd|get-location|gl)\)|\$\{?userprofile\}?|%cd%|%homepath%|\$\{?oldpwd\}?)$') { return $true }
     if ($d.Contains('$') -or $d.Contains('%')) { return $false }
     # GSD TASK-207 (0.4.2): relativni cil se dosazuje ke kazdemu adresari z mnoziny Get-CwdReading - `cd C:/Users; cp -r
     # X/. tomas` miri do domova. Do 0.4.1 to drzel vzor "relativni cil za `cd`" (sonda `tomas/hooks/hooks.json`).
@@ -1002,8 +1043,7 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             $leaf = $leaf.Substring($leaf.LastIndexOf('/') + 1)
             # Zdroj se zastupnym znakem se neskladani doslova (`/tmp/x/*.pem` by z dotazu `cp *.pem /tmp/x` udelal
             # `deny`, CI 37844345253); jeho jmena ale neznamo -> sonda chranenych jmen v cili (A117-N15).
-            if ($leaf -match $script:GlobCharPattern -or $leaf -eq '.' -or $leaf -eq '') { $unknown = $true; $namesUnknown = $true; continue }
-            $composed = ([string]$d).TrimEnd('/', '\') + '/' + $leaf
+            if ($leaf -match $script:GlobCharPattern -or $leaf -eq '.' -or $leaf -eq '') { $unknown = $true; $namesUnknown = $true; continue }            $composed = ([string]$d).TrimEnd('/', '\') + '/' + $leaf
             [void]$out.Add($composed)
             [void]$script:CopyFromCmd.Add($composed)
             # rekurzivni kopie adresare `x` do `d` vytvori `d/x/...` - sonda i tam (`cp -r src/.claude .`)
@@ -1768,6 +1808,8 @@ function Test-SecretCommand([string]$Command, $Config, [int]$Depth = 0) {
     $worst = $null
     # GSD TASK-207 (0.4.2): doslovny `cd` se cte (Get-CwdReading); do 0.4.1 udelal kazdy `cd` cwd nejistym.
     $cwdRead = Get-CwdReading $Command
+    # Telo obalu (`bash -c "..."`) se cte samo za sebe, jako do 0.4.1 - dedeni vnejsiho adresare je mez README 25
+    # (/code-review kolo 1 CR-6, kandidat 0.4.3, AOPT-O43).
     $script:CwdUncertain = [bool]$cwdRead.Uncertain
     $script:CwdSet = @($cwdRead.Set)
 

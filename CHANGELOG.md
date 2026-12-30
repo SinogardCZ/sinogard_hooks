@@ -40,7 +40,17 @@ po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.
 - **Doslovný `cd` mimo nainstalovanou kopii** (`Z117-Q23 = A`, `S042-N1`): `cd W:/dev/x; cp x.json hooks/hooks.json` mlčí —
   relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení; totéž sonda `.claude/…`
   pod kořenem projektu a domovem — `cd W:/dev; cp -r sablona/. projekt` je `deny`, `AOPT-O40`). Ostatní `cd` (`pushd`,
-  relativní cíl, proměnná, `cd -`) a příkaz, který může adresář změnit skrytě, drží chování 0.3.0 (README omezení 25).
+  relativní cíl, proměnná, `cd -`) a příkaz, který může adresář změnit skrytě, drží chování 0.3.0 (README omezení 25) — mezi
+  ně patří i slovo změny adresáře zapsané s escape nebo uvozovkou, jméno s modulem, volání .NET, přemapovaný disk a v Bashi
+  příkaz z proměnné za `!` / `time` / `{` / obalem (`/code-review` kolo 1 CR-1, CR-3, CR-4); kořen a domov se poznají
+  i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2).
+
+### Známé meze → 0.4.3
+
+Díry, které má i 0.4.1 a které 0.4.2 neopravuje (`AOPT-O36`, `AOPT-O43`; README omezení 25; fixtura `task207-secrets.json`
+skupiny CR-5 až CR-8, CR-2b, CR-4b s verdiktem 0.4.1): nejistý příkaz drží jen cwd hooku (CR-5), tělo obalu nedědí adresář
+vnějšího `cd` (CR-6), cíl zápisu Git Bash `/x/…` se nepřevádí na `X:/…` (CR-7), jméno zdroje s proměnnou do chráněného
+adresáře (CR-8), kořen projektu jako výraz bez `$` (CR-2b), příkaz za `then` (CR-4b). Kandidáti GSD TASK-161.
 
 ### Čísla verzí
 
