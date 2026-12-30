@@ -193,7 +193,10 @@ $script:CwdAllowDenyHeads = @(
     'wsl.exe', 'start', 'call', 'iex', 'invoke-expression', 'invoke-command', 'icm', 'start-process', 'saps', 'start-job',
     'invoke-item', 'ii', 'set-alias', 'new-alias', 'sal', 'nal', 'import-module', 'ipmo', 'new-module', 'nmo',
     'new-psdrive', 'ndr', 'mount', 'subst', 'subst.exe', 'net', 'net.exe', 'push-location', 'pop-location', 'pushd', 'popd',
-    'foreach-object', 'where-object', 'invoke-command', 'new-variable', 'set-variable', 'set-item', 'si'
+    'foreach-object', 'where-object', 'invoke-command', 'new-variable', 'set-variable', 'set-item', 'si',
+    # Delta Grace S042-N23, AOPT-O53: v PowerShellu je poloha retezec cesty - `New-Item -ItemType Junction` za `Set-Location`
+    # udela z cile odkaz na miste a dalsi relativni zapis jde za nim.
+    'new-item', 'ni'
 )
 function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
     $t = [string]$Command
@@ -301,8 +304,18 @@ function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
         return $null
     }
     # /code-review kolo 3 CR-13 - CR-15: citelny je jen cil z pismen, cislic, mezery a `. _ - / :` (bez `~` kratkeho jmena 8.3,
-    # `^`, typografickych uvozovek), ktery na disku nemiri jinam, nez jak je napsany (Test-CwdTargetPlain).
+    # `^`, typografickych uvozovek; dvojtecka jen za pismenem disku, zadna cast s teckou / mezerou na konci - S042-N22), ktery
+    # na disku nemiri jinam, nez jak je napsany (Test-CwdTargetPlain).
     if ($p -notmatch '^[A-Za-z0-9 ._/:\-]+$') { return $null }
+    # Delta Grace S042-N22, AOPT-O53: Git Bash a Win32 ctou dva pravopisy jinak - dvojtecku mimo pozici disku (Git Bash ji
+    # ulozi jako jiny znak, .NET ji cte jako proud nebo cestu relativni k disku) a casti s teckou / mezerou na konci (Win32 je
+    # zahodi, Git Bash ne). Test-CwdTargetPlain by takovou cestu vzal za prostou -> nejiste (jako 0.4.1).
+    $body = if ($p -match '^[A-Za-z]:') { $p.Substring(2) } else { $p }
+    if ($body.Contains(':')) { return $null }
+    foreach ($part in $body.Split('/')) {
+        if ($part -eq '' -or $part -eq '.' -or $part -eq '..') { continue }
+        if ($part.EndsWith('.') -or $part.EndsWith(' ')) { return $null }
+    }
     $abs = Get-AbsoluteNormalPath $p
     if (-not (Test-CwdTargetPlain $abs)) { return $null }
     return $abs
