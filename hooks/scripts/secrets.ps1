@@ -1782,7 +1782,9 @@ function Test-SecretCommand([string]$Command, $Config, [int]$Depth = 0) {
         if ($null -eq $r) { continue }
         # GSD TASK-207 (0.4.2, S042-N2): jmeno domyslene sondou kopie / presunu - zprava rekne, ze jde o odhad. Verdikt i Id
         # (`selfProtect`) beze zmeny; jiny text nez u cesty z prikazu.
-        if ([bool]$candidate.Guess -and $r.Id -eq 'selfProtect') {
+        # Kandidat je hashtable (Get-PathCandidate) i objekt (rozvinuta zastupna skupina) - pod StrictMode cist jen existujici klic.
+        $isGuess = ($candidate -is [System.Collections.IDictionary] -and $candidate.Contains('Guess') -and [bool]$candidate['Guess'])
+        if ($isGuess -and $r.Id -eq 'selfProtect') {
             $gs = [string](Get-Field $shapes 'selfProtectGuess' '')
             if ($gs -eq '') { $gs = [string](Get-Field $shapes 'selfProtect' '{path}') + ' (odhad)' }
             $r = $r.Clone()
