@@ -182,8 +182,9 @@ $script:CwdWordPattern = '(?i)(?<![\w.\-/\\:$@%])(cd|chdir|pushd|popd|set-locati
 # (`^[A-Za-z][A-Za-z0-9._-]*$`, mimo $script:CwdAllowDenyHeads) a za nim argumenty. Argumenty smi nest uvozovky, glob a
 # v Bashi `$JMENO` / `${JMENO}`, v PowerShellu `$jmeno` / `$env:JMENO`; presmerovani `>`, `>>`, `<`.
 # Zakazano kdekoli v prikazu: `(`, `)`, `{`, `}`, roura `|`, samostatne `&`, zpetny apostrof, `@`, `[` / `]` a `::`
-# v PowerShellu, `\` a `#` mimo uvozovky a heredoc `<<` v Bashi, v Bashi `$` jinak nez pred jmenem promenne,
-# neuzavrena uvozovka. Slovo zmeny adresare (`$script:CwdWordPattern`) jinde nez jako prvni slovo statementu = nejiste.
+# v PowerShellu, `$(` v PowerShellu i v uvozovkach, `\` v Bashi i v uvozovkach, `#` mimo uvozovky a heredoc `<<` v Bashi,
+# v Bashi `$` jinak nez pred jmenem promenne, neuzavrena uvozovka. Slovo zmeny adresare (`$script:CwdWordPattern`) jinde
+# nez jako prvni slovo statementu = nejiste; statement `cd` za jinym statementem = nejiste (brana Grace S042-N14).
 $script:CwdAllowDenyHeads = @(
     'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', 'select', 'function', 'filter',
     'time', 'coproc', 'exec', 'eval', 'source', 'alias', 'unalias', 'builtin', 'command', 'env', 'sudo', 'doas', 'xargs',
@@ -191,7 +192,7 @@ $script:CwdAllowDenyHeads = @(
     'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'wsl',
     'wsl.exe', 'start', 'call', 'iex', 'invoke-expression', 'invoke-command', 'icm', 'start-process', 'saps', 'start-job',
     'invoke-item', 'ii', 'set-alias', 'new-alias', 'sal', 'nal', 'import-module', 'ipmo', 'new-module', 'nmo',
-    'new-psdrive', 'ndr', 'mount', 'subst', 'net', 'net.exe', 'push-location', 'pop-location', 'pushd', 'popd',
+    'new-psdrive', 'ndr', 'mount', 'subst', 'subst.exe', 'net', 'net.exe', 'push-location', 'pop-location', 'pushd', 'popd',
     'foreach-object', 'where-object', 'invoke-command', 'new-variable', 'set-variable', 'set-item', 'si'
 )
 function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
@@ -204,8 +205,13 @@ function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
         if ($t.Contains('<<')) { return $false }
         # /code-review kolo 3 CR-17: jeden pruchod regexem (drive Substring za kazdym `$` = kvadraticky cas nad dlouhym prikazem)
         if ([regex]::IsMatch($t, '\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})')) { return $false }
+        # Brana Grace S042-N13 (B), AOPT-O52: `\` KDEKOLI (i v uvozovkach) - escapovana uvozovka uvnitr "..." rozhodi sledovani
+        # uvozovek nize a kod Bashe by se cetl jako text v uvozovkach.
+        if ($t.Contains('\')) { return $false }
     } else {
         if ($t.Contains('@') -or $t.Contains('::')) { return $false }
+        # Brana Grace S042-N13 (P), AOPT-O52: podvyraz `$(` se v PowerShellu vykona i uvnitr dvojitych uvozovek.
+        if ($t.Contains('$(')) { return $false }
     }
     $segments = New-Object System.Collections.ArrayList
     $buf = New-Object System.Text.StringBuilder
@@ -220,7 +226,7 @@ function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
         if ($c -eq '"' -or $c -eq "'") { $q = $c; [void]$buf.Append($c); continue }
         if ('(){}'.IndexOf($c) -ge 0) { return $false }
         if (-not $IsBash -and ($c -eq '[' -or $c -eq ']')) { return $false }
-        if ($IsBash -and ($c -eq '\' -or $c -eq '#')) { return $false }
+        if ($IsBash -and $c -eq '#') { return $false }
         if ($c -eq ';' -or $c -eq "`n" -or $c -eq "`r") { [void]$segments.Add($buf.ToString()); [void]$buf.Clear(); continue }
         if ($c -eq '&' -or $c -eq '|') {
             if (($i + 1) -lt $n -and $t[$i + 1] -eq $c) { [void]$segments.Add($buf.ToString()); [void]$buf.Clear(); $i++; continue }
@@ -231,13 +237,22 @@ function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
     if ($q -ne [char]0) { return $false }
     [void]$segments.Add($buf.ToString())
     $cwdHeads = 0
+    $seenOther = $false
     foreach ($s in $segments) {
         $s = ([string]$s).Trim()
         if ($s -eq '') { continue }
         $head = ($s -split '\s+', 2)[0]
         if ($head -notmatch '^[A-Za-z][A-Za-z0-9._\-]*$') { return $false }
         if ($script:CwdAllowDenyHeads -contains $head.ToLowerInvariant()) { return $false }
-        if ([regex]::IsMatch($head, ('^' + $script:CwdWordPattern.Substring(4) + '$'), 'IgnoreCase')) { $cwdHeads++ }
+        if ([regex]::IsMatch($head, ('^' + $script:CwdWordPattern.Substring(4) + '$'), 'IgnoreCase')) {
+            # Brana Grace S042-N14, AOPT-O52: doslovny `cd` se cte jen, kdyz pred nim stoji jen statementy `cd` (kazdy cteny
+            # v Get-CwdReading, jinak nejiste). Jiny statement pred `cd` muze cil na disku zalozit nebo nahradit (odkaz,
+            # `subst`) driv, nez `cd` probehne - kontrola na disku (Test-CwdTargetPlain) vidi stav v dobe, kdy hook bezi.
+            if ($seenOther) { return $false }
+            $cwdHeads++
+        } else {
+            $seenOther = $true
+        }
     }
     # kazde slovo zmeny adresare musi byt prvnim slovem statementu (ne v argumentu, ne v uvozovkach)
     if ([regex]::Matches($t, $script:CwdWordPattern).Count -ne $cwdHeads) { return $false }
@@ -296,7 +311,9 @@ function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
 # /code-review kolo 3 CR-15: cil `cd` jinym pravopisem tehoz adresare (kratke jmeno 8.3, junction / symlink, disk `subst`,
 # sitovy disk) by relativni zapis posoudil mimo chraneny vzor - v 0.4.1 ho drzel stav "nejiste". Cil je citelny, jen kdyz
 # kazda EXISTUJICI cast cesty ma na disku presne toto jmeno (vycet slozky rodice; jmeno 8.3 vrati dlouhe jmeno) a neni bodem
-# reparse, a disk neni `subst` ani sitovy. Neexistujici cast konci kontrolu (`cd` do ni selze; mnozina drzi i cwd hooku).
+# reparse, a disk neni `subst` ani sitovy. Neexistujici cast konci kontrolu (`cd` do ni selze; mnozina drzi i cwd hooku) -
+# plati jen proto, ze pred ctenym `cd` nestoji jiny statement, ktery by ji zalozil (Test-CwdAllowlisted, brana Grace S042-N14).
+# Disk se cte v dobe, kdy hook bezi; proces spusteny drive (na pozadi) ho muze zmenit mezi kontrolou a `cd` (mez README 25).
 $script:CwdPathParamRegex = [regex]::new('\G(?i)-(path|literalpath|lp)[ \t]+')
 $script:CwdSubstDrives = $null
 function Test-CwdTargetPlain([string]$Abs) {
@@ -324,7 +341,15 @@ function Test-CwdTargetPlain([string]$Abs) {
         if ($s -eq '..') { return $false }
         # .NET, ne Join-Path / Test-Path: ty na disku, ktery neexistuje, hodi chybu (CI runner bez `W:` - interni chyba hooku)
         $next = [System.IO.Path]::Combine($cur, $s)
-        if (-not ([System.IO.Directory]::Exists($next) -or [System.IO.File]::Exists($next))) { return $true }
+        if (-not ([System.IO.Directory]::Exists($next) -or [System.IO.File]::Exists($next))) {
+            # Brana Grace S042-N17, AOPT-O52: Exists vraci false i pri odepreni pristupu, neplatnem jmenu nebo prilis dlouhe
+            # ceste. Prosty (chybejici) je cil jen, kdyz GetAttributes rekne "nenalezeno"; jina chyba = neni prosty.
+            try { [void][System.IO.File]::GetAttributes($next) }
+            catch [System.IO.FileNotFoundException] { return $true }
+            catch [System.IO.DirectoryNotFoundException] { return $true }
+            catch { return $false }
+            return $false
+        }
         try {
             $hits = @([System.IO.Directory]::GetFileSystemEntries($cur, $s) | ForEach-Object { [System.IO.Path]::GetFileName($_) })
             if (@($hits | Where-Object { $_ -ieq $s }).Count -eq 0) { return $false }
@@ -1114,7 +1139,8 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             $leaf = $leaf.Substring($leaf.LastIndexOf('/') + 1)
             # Zdroj se zastupnym znakem se neskladani doslova (`/tmp/x/*.pem` by z dotazu `cp *.pem /tmp/x` udelal
             # `deny`, CI 37844345253); jeho jmena ale neznamo -> sonda chranenych jmen v cili (A117-N15).
-            if ($leaf -match $script:GlobCharPattern -or $leaf -eq '.' -or $leaf -eq '') { $unknown = $true; $namesUnknown = $true; continue }            $composed = ([string]$d).TrimEnd('/', '\') + '/' + $leaf
+            if ($leaf -match $script:GlobCharPattern -or $leaf -eq '.' -or $leaf -eq '') { $unknown = $true; $namesUnknown = $true; continue }
+            $composed = ([string]$d).TrimEnd('/', '\') + '/' + $leaf
             [void]$out.Add($composed)
             [void]$script:CopyFromCmd.Add($composed)
             # rekurzivni kopie adresare `x` do `d` vytvori `d/x/...` - sonda i tam (`cp -r src/.claude .`)

@@ -44,7 +44,7 @@ po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.
   `cd` uvnitř závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1 (`AOPT-O45`). Ostatní `cd` (`pushd`, relativní
   cíl, proměnná, `cd -`) a každý příkaz mimo výčet drží chování 0.3.0. Výčet nahradil seznam zakázaných konstrukcí
   z `/code-review` kol 1 a 2 (CR-1, CR-3, CR-4, CR-9 – CR-11: tvar vedle doslovného `cd`, který hook četl špatně); kořen
-  a domov se poznají i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2) a s `/.` za proměnnou (`"$HOME/."`, kolo 3 CR-16). Čitelný je jen cíl `cd` z písmen, číslic, mezery a `. _ - / :`, který na disku míří tam, kam je napsaný (ne jméno 8.3, junction / symlink, disk `subst` ani síťový; kolo 3 CR-13 – CR-15); příkaz se znakem mimo ASCII nebo `^` je mimo výčet.
+  a domov se poznají i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2) a s `/.` za proměnnou (`"$HOME/."`, kolo 3 CR-16). Čitelný je jen cíl `cd` z písmen, číslic, mezery a `. _ - / :`, který na disku v době, kdy hook běží, míří tam, kam je napsaný (ne jméno 8.3, junction / symlink, disk `subst` ani síťový; kolo 3 CR-13 – CR-15); příkaz se znakem mimo ASCII nebo `^` je mimo výčet. Mimo výčet je i PowerShell `$(` a Bash `\` kdekoli v textu, také v uvozovkách (brána Grace `S042-N13`), a doslovný `cd` se čte jen, když před ním stojí jen statementy `cd` (`S042-N14`, `AOPT-O52`).
 
 ### Známé meze → 0.4.3
 
@@ -52,6 +52,7 @@ Díry, které má i 0.4.1 a které 0.4.2 neopravuje (`AOPT-O36`, `AOPT-O43`; REA
 skupiny CR-5 až CR-8, CR-2b, CR-4b s verdiktem 0.4.1): nejistý příkaz drží jen cwd hooku (CR-5), tělo obalu nedědí adresář
 vnějšího `cd` (CR-6), cíl zápisu Git Bash `/x/…` se nepřevádí na `X:/…` (CR-7), jméno zdroje s proměnnou do chráněného
 adresáře (CR-8), kořen projektu jako výraz bez `$` (CR-2b), příkaz za `then` (CR-4b), relativní `.env.*` za doslovným `cd` se posoudí jako trackovaný podle cwd hooku (CR-12); dlouhý příkaz (desítky KB) hook nedoběhne do timeoutu 10 s (CR-17, změřeno i nad 0.4.1: 40 KB ≈ 33 s; → 0.4.3 (první položka), `ZSIN-Q3 = A`); `"cd"`, `cd..`, `cd/d` a `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu (i `bash.exe`, `sh.exe`) nedědí vnější `cd` (CR-19, rozšíření CR-6); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20). Kandidáti GSD TASK-161.
+Meze nového čtení `cd` (`AOPT-O52`): disk se kontroluje v době, kdy hook běží — proces spuštěný dřív (na pozadí) ho může změnit mezi kontrolou a `cd` (`S042-N14`); povolený výčet nevidí změnu adresáře uvnitř funkce, aliasu nebo skriptu volaného jménem (`S042-N15`).
 
 ### Čísla verzí
 

@@ -738,8 +738,10 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     statementy oddělené `;`, `&&`, `||` a koncem řádku, každý s prostým názvem příkazu na začátku (ne `eval`, `source`, `exec`,
     `env`, `sudo`, `xargs`, `time`, shell, `iex`, `Invoke-Command`, `Start-Process`, `New-PSDrive`, `subst`, `pushd` …) a
     argumenty se slovy, uvozovkami, globem, proměnnou a přesměrováním; bez závorek, složených závorek, roury, samostatného `&`,
-    zpětného apostrofu, v PowerShellu bez `@`, `[ ]` a `::`, v Bashi bez `\`, `#`, `<<` a substituce, nikde znak mimo ASCII ani `^`; cíl `cd` jen z písmen, číslic, mezery a `. _ - / :` a jen takový, který na disku míří tam, kam je napsaný (ne jméno 8.3, junction / symlink, disk `subst` ani síťový; `/code-review` kolo 3 CR-13 – CR-15). **Doslovný `cd` uvnitř
-    závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1** (`AOPT-O45`). Jakýkoli jiný `cd` (`pushd` / `popd`,
+    zpětného apostrofu, v PowerShellu bez `@`, `[ ]`, `::` a `$(` (ani v uvozovkách), v Bashi bez `\` (ani v uvozovkách), `#`, `<<` a substituce, nikde znak mimo ASCII ani `^` (brána Grace `S042-N13`); cíl `cd` jen z písmen, číslic, mezery a `. _ - / :` a jen takový, který na disku v době, kdy hook běží, míří tam, kam je napsaný (ne jméno 8.3, junction / symlink, disk `subst` ani síťový; `/code-review` kolo 3 CR-13 – CR-15). **Doslovný `cd` uvnitř
+    závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1** (`AOPT-O45`). **Doslovný `cd` se čte jen, když před ním stojí
+    jen statementy `cd`** — jiný statement před ním může cíl na disku založit nebo nahradit (odkaz, `subst.exe`), proto = verdikt
+    jako 0.4.1 (brána Grace `S042-N14`, `AOPT-O52`). Jakýkoli jiný `cd` (`pushd` / `popd`,
     relativní cíl, `cd -`, `~`, proměnná, `cd..` PowerShellu) a každý příkaz mimo výčet drží chování 0.3.0: relativní
     `hooks/hooks.json` a `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo chování
     0.3.0 pro každý doslovný `cd`. ⚠️ **Meze (i v 0.4.1; kandidáti 0.4.3, GSD TASK-161, `AOPT-O43`):** změnu adresáře, jejíž
@@ -750,7 +752,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     Git Bash `/x/…` se na disk `X:/…` nepřevádí (jen cíl `cd`, CR-7); jméno zdroje s proměnnou (`cfg/$N`) se bere jako
     doslovné jméno, i když kopie míří do chráněného adresáře (CR-8); rekurzivní kopie do kořene projektu zapsaného výrazem
     bez `$` (`-Destination (Get-Location)`) se jako kořen nepozná (CR-2b); příkaz za `then` v Bashi se jako příkaz kopie
-    nečte (CR-4b); relativní `.env.*` za doslovným `cd` jinam se posoudí jako trackovaný / netrackovaný podle cwd hooku (CR-12, nezměřeno fixturou); příkaz o desítkách KB hook nedoběhne do timeoutu 10 s (CR-17; 40 KB ≈ 33 s i v 0.4.1; → 0.4.3 (první položka), `ZSIN-Q3 = A`); `"cd"`, `cd..`, `cd/d`, `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu včetně `bash.exe` / `sh.exe` nedědí vnější `cd` (CR-19); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20).
+    nečte (CR-4b); relativní `.env.*` za doslovným `cd` jinam se posoudí jako trackovaný / netrackovaný podle cwd hooku (CR-12, nezměřeno fixturou); příkaz o desítkách KB hook nedoběhne do timeoutu 10 s (CR-17; 40 KB ≈ 33 s i v 0.4.1; → 0.4.3 (první položka), `ZSIN-Q3 = A`); `"cd"`, `cd..`, `cd/d`, `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu včetně `bash.exe` / `sh.exe` nedědí vnější `cd` (CR-19); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20); disk se kontroluje v době, kdy hook běží — proces spuštěný dřív (na pozadí) ho může změnit mezi kontrolou a `cd` (`S042-N14`); výčet nevidí změnu adresáře uvnitř funkce, aliasu nebo skriptu volaného jménem (prostá hlava; `S042-N15`).
     **Cíl kopie / přesunu / přejmenování je od 0.3.0 zápis** (`Z117-Q25`; do 0.3.0 díra — `cp x .claude/settings.json`
     mlčel): `-Destination` (i zkratky a `-Destination:`), `-t` / `--target-directory`, jinak poslední poziční argument;
     adresářový cíl se skládá se jménem zdroje; když jméno zdroje určit nejde (glob, celý adresář, rekurze `-r`/`-a`/
