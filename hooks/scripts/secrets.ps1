@@ -310,8 +310,8 @@ function Test-CwdTargetPlain([string]$Abs) {
         } catch { return $false }
         if ($null -eq $script:CwdSubstDrives) {
             $script:CwdSubstDrives = @()
-            $exe = Join-Path ([string]$env:SystemRoot) 'System32\subst.exe'
-            if (Test-Path -LiteralPath $exe) {
+            $exe = [System.IO.Path]::Combine([string]$env:SystemRoot, 'System32', 'subst.exe')
+            if (-not [string]::IsNullOrWhiteSpace([string]$env:SystemRoot) -and [System.IO.File]::Exists($exe)) {
                 $script:CwdSubstDrives = @(& $exe 2>$null | ForEach-Object { if ([string]$_ -match '^([A-Za-z]):') { $Matches[1].ToUpperInvariant() } })
             }
         }
@@ -322,8 +322,9 @@ function Test-CwdTargetPlain([string]$Abs) {
     foreach ($s in $segs) {
         if ($s -eq '' -or $s -eq '.') { continue }
         if ($s -eq '..') { return $false }
-        $next = Join-Path $cur $s
-        if (-not (Test-Path -LiteralPath $next)) { return $true }
+        # .NET, ne Join-Path / Test-Path: ty na disku, ktery neexistuje, hodi chybu (CI runner bez `W:` - interni chyba hooku)
+        $next = [System.IO.Path]::Combine($cur, $s)
+        if (-not ([System.IO.Directory]::Exists($next) -or [System.IO.File]::Exists($next))) { return $true }
         try {
             $hits = @([System.IO.Directory]::GetFileSystemEntries($cur, $s) | ForEach-Object { [System.IO.Path]::GetFileName($_) })
             if (@($hits | Where-Object { $_ -ieq $s }).Count -eq 0) { return $false }
