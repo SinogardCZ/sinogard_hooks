@@ -736,7 +736,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     v rouře, v podmínce i `cd`, který selže, nic neskryje). `cd W:/dev/x; cp x.json hooks/hooks.json` proto mlčí,
     `cd <kopie pluginu>; cp x.json hooks/hooks.json` je `deny`. Jakýkoli jiný `cd` — `pushd` / `popd`, relativní cíl (`cd ..`),
     `cd -`, `~`, proměnná, `cd..` PowerShellu — a příkaz, který může adresář změnit skrytě (`eval`, `iex`, `source`, funkce,
-    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné i za `if` / `!` / `time` / obalem, slovo změny adresáře
+    alias, `& $f`, `Invoke-Command`, v Bashi příkaz z proměnné i za `if` / `!` / `time` / obalem a hlava příkazu jako glob nebo skupina, `InvokeScript(`, slovo změny adresáře
     zapsané s escape nebo uvozovkou, jméno s modulem, volání .NET, přemapovaný disk — `New-PSDrive`, `subst`, `net use`),
     drží chování 0.3.0: relativní `hooks/hooks.json` a `hooks/config/*` jsou chráněné kdekoli. ℹ️ Do 0.4.2 platilo chování
     0.3.0 pro každý doslovný `cd`. ⚠️ **Meze (i v 0.4.1; kandidáti 0.4.3, GSD TASK-161, `AOPT-O43`):** změnu adresáře, jejíž
@@ -747,7 +747,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     Git Bash `/x/…` se na disk `X:/…` nepřevádí (jen cíl `cd`, CR-7); jméno zdroje s proměnnou (`cfg/$N`) se bere jako
     doslovné jméno, i když kopie míří do chráněného adresáře (CR-8); rekurzivní kopie do kořene projektu zapsaného výrazem
     bez `$` (`-Destination (Get-Location)`) se jako kořen nepozná (CR-2b); příkaz za `then` v Bashi se jako příkaz kopie
-    nečte (CR-4b).
+    nečte (CR-4b); relativní `.env.*` za doslovným `cd` jinam se posoudí jako trackovaný / netrackovaný podle cwd hooku (CR-12, nezměřeno fixturou).
     **Cíl kopie / přesunu / přejmenování je od 0.3.0 zápis** (`Z117-Q25`; do 0.3.0 díra — `cp x .claude/settings.json`
     mlčel): `-Destination` (i zkratky a `-Destination:`), `-t` / `--target-directory`, jinak poslední poziční argument;
     adresářový cíl se skládá se jménem zdroje; když jméno zdroje určit nejde (glob, celý adresář, rekurze `-r`/`-a`/
@@ -777,7 +777,7 @@ nebo `deny`. Hranice samy (co hook nevidí) se tím nemění.
     od 0.4.2 celá třída „cíl jen v proměnné nebo výrazu bez chráněného jména a chráněného adresáře" mlčí i s rekurzí, obsahem
     adresáře, globem zdroje nebo adresářem jako zdrojem (`cp -r cfg/. "$D"`, `cp -r src "$D"`, `mv x.md "$D"`,
     `Copy-Item cfg\* -Destination $d -Recurse`; `ZSIN-Q1 = B`, třídu rozhodla Amber `AOPT-O39`, GSD TASK-207; ℹ️ do 0.4.2 to
-    bylo `deny`, protože hook domyšlená jména pod cílem zkusil i v chráněných adresářích). Viditelné `hooks`, `config` nebo
+    bylo `deny`, protože hook domyšlená jména pod cílem zkusil i v chráněných adresářích). Viditelné (kdekoli v cíli, i před `/.`) `hooks`, `config` nebo
     `.claude` v cíli v jakékoli velikosti písmen (`"$D/hooks"`, `"$D/Config"`), chráněné jméno v cíli nebo složené se jménem
     zdroje (`"$D/settings.json"`, `cp settings.json "$D/"`, `cp -r hooks "$D"`) a zástupný znak v cíli (`"$D/settings.js*"`)
     jsou dál `deny` a zpráva u domyšlené cesty říká, že je to odhad hooku;

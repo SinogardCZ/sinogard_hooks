@@ -178,7 +178,8 @@ $script:CwdWordPattern = '(?i)(?<![\w.\-/\\:$@%])(cd|chdir|pushd|popd|set-locati
 $script:CwdHiders = @(
     '(^|[\s;&|({])[&.]\s*[\$\(]',
     '(?i)(^|[^\w\-])(invoke-command|icm)(\s|$)',
-    '(?i)\.invoke(returnasis)?\s*\(',
+    # /code-review kolo 2 CR-11: i `InvokeScript(`, `InvokeCommand(`, `AddScript(` (text slozeny az za behu)
+    '(?i)\.(invoke\w*|addscript|addcommand)\s*\(',
     '(?i)\[scriptblock\]',
     # /code-review kolo 1 CR-3: premapovany disk (`New-PSDrive`, `subst`, `net use`) meni, kam doslovny cil `X:/` miri.
     '(?i)(^|[^\w\-])(new-psdrive|ndr|mount|subst)(\s|$)',
@@ -278,6 +279,8 @@ function Get-CwdReading([string]$Command) {
             if ($k -ge $argv.Count) { continue }
             $head = ([string]$argv[$k]).TrimStart('(', '{', '!')
             if ($head.StartsWith('$') -or $head.StartsWith('`')) { $uncertain = $true }
+            # /code-review kolo 2 CR-10: hlava jako glob / skupina (`c?`, `[c]d`, `{c,}d`) - shell ji rozvine na jine slovo
+            if ($head -match '[*?\[\]{}]') { $uncertain = $true }
             # za obalem (`timeout 5 $C`, `env -i $C`) muze prikaz z promenne stat i za prepinacem nebo hodnotou
             if ($wrapped) { for ($q = $k; $q -lt $argv.Count; $q++) { if (([string]$argv[$q]) -match '^[\$`]') { $uncertain = $true } } }
         }
@@ -1064,8 +1067,11 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             if (-not $script:CopyGuessDir.ContainsKey($ws)) { continue }
             $gdRaw = [string]$script:CopyGuessDir[$ws]
             $gd = ($gdRaw -replace '\\', '/').TrimEnd('/')
-            $gl = $gd.Substring($gd.LastIndexOf('/') + 1).ToLowerInvariant()
-            if (@('hooks', 'config', '.claude') -notcontains $gl -and -not $script:CopyGlobDir.Contains($gdRaw)) { continue }
+            # /code-review kolo 2 CR-9: KTERAKOLI viditelna cast adresare sondy (ne jen posledni) - `"$D/hooks/."`,
+            # `"$D/hooks/config/.."` maji posledni cast `.` / `..`. Hranice AOPT-O39: viditelne hooks / config / .claude = deny.
+            $gsegs = @($gd.ToLowerInvariant().Split('/'))
+            $gVisible = @($gsegs | Where-Object { @('hooks', 'config', '.claude') -contains $_ }).Count -gt 0
+            if (-not $gVisible -and -not $script:CopyGlobDir.Contains($gdRaw)) { continue }
         }
         $wn = $ws -replace '\\', '/'
         if (-not ($wn.Contains('$') -or $wn.StartsWith('(') -or $wn.Contains('%'))) { continue }
