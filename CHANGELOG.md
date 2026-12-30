@@ -3,6 +3,62 @@
 Formát vychází z [Keep a Changelog](https://keepachangelog.com/cs/1.1.0/);
 verzování je [semver](https://semver.org/lang/cs/).
 
+## [0.4.2] — 2026-12-29
+
+**GSD TASK-207: falešná zamítnutí kopie a přesunu v hooku `secrets` opravena.** Pokyn Toma 2026-12-29 (popis chyby od Amber
+projektu GBK), rozhodnutí Toma `ZSIN-Q1 = B` (2026-12-29); zadání Amber `2026-12-29-zadani-sinogard-042-kopie.md` s Doplňkem
+po revizi Grace (`S042-N1`–`N12`). Vydání nese **jen tuhle opravu** (jako 0.4.1, `AOPT-O29`). Doklady: repo GSD
+`docs/logs/mutants/task-207/`, fixtura `tests/fixtures/task207-secrets.json` (pole `was` = verdikt 0.4.1).
+
+### Opraveno — kopie a přesun mimo chráněné soubory mlčí
+
+- **Domyšlená jména pod cílem** (sonda chráněných jmen při rekurzi, globu nebo obsahu adresáře) se do 0.4.1 posuzovala
+  relativně ke cwd hooku i v příkazu s `cd` — `cd W:/dev/projekt; cp -r cfg/. dist/` nebo `mv tasks/planned/x.md tasks/done/`
+  za `cd` byly `deny`, protože domyšlené `…/hooks/hooks.json` sedlo na vzor 0.3.0 „relativní cíl za `cd`". Od 0.4.2 se
+  doslovný `cd` čte (níž); domyšlené jméno pod cílem, který není chráněný, nic nezamítá.
+- **Smyčka „adresář cíle neznámý"** (cíl s proměnnou nebo výrazem a chráněným jménem → jméno se zkusí v `.claude/…`) šla
+  i přes domyšlená jména pod libovolným cílem — `Copy-Item a.txt "$s-a.txt"` i `cp "$S/a.txt" "$D/a.txt"` byly `deny`. Od 0.4.2
+  bere jen jména z příkazu (cíl a `<cíl>/<jméno zdroje>`) a domyšlená jména pod adresářem `hooks`, `config` nebo `.claude`.
+- **Proměnná nebo výraz v cíli** dělal do 0.4.1 neznámým i zdroj (`Copy-Item a.txt "$s-a.txt"` → sonda chráněných jmen).
+  Od 0.4.2 jen v pozičním argumentu, který je zdrojem; `Rename-Item` beze změny.
+- Zpráva zamítnutí u **domyšlené** cesty říká, že jde o odhad hooku (tvar `secrets.shapes.selfProtectGuess`); Id
+  (`selfProtect`) i verdikt zůstávají.
+
+### Změněno — změna verdiktu `deny` → ticho
+
+- **Třída „cíl jen v proměnné nebo výrazu, v cíli nestojí chráněné jméno ani chráněný adresář"** (`ZSIN-Q1 = B`; rozsah
+  na třídu rozhodla Amber `2026-12-30/AOPT-O39`): kopie a přesun do takového cíle mlčí i s rekurzí, obsahem adresáře, globem
+  zdroje nebo adresářem jako zdrojem — `cp -r src "$D"`, `cp -r src "$D/dist"`, `mv x.md "$D"`, `mv src "$D"`,
+  `cp a/*.json "$D/"`, `Copy-Item src -Destination $d -Recurse`, `Move-Item x.md $d`, `Copy-Item cfg\* -Destination
+  (Join-Path $p dist) -Recurse`, `Copy-Item "$c/a.txt" "$s-a.txt"`, `cp "$S/a.txt" "$D/a.txt"`, `cp -r cfg/. "$D"`,
+  `Copy-Item cfg\* -Destination $d -Recurse`, `foreach ($n in $names) { Move-Item -LiteralPath (Join-Path $src $n)
+  -Destination $dst }` mlčí (README omezení 25 — kam míří proměnná, hook nevidí; mez
+  `cp x.json $T` platí od 0.3.0). **Hranice:** viditelné `hooks`, `config` nebo `.claude` kdekoli v cíli (i před `/.` nebo `/..`, CR-9; v jakékoli velikosti
+  písmen: `"$D/hooks"`, `"$D/Config"`, `"$D/.CLAUDE"`), chráněné jméno v cíli nebo složené se jménem zdroje
+  (`"$D/settings.json"`, `cp settings.json "$D/"`, `cp -r hooks "$D"`) a zástupný znak v cíli (`"$D/settings.js*"`) jsou
+  dál `deny` (`AOPT-O41`).
+- **Doslovný `cd` mimo nainstalovanou kopii** (`Z117-Q23 = A`, `S042-N1`): `cd W:/dev/x; cp x.json hooks/hooks.json` mlčí —
+  relativní cíl se posoudí vůči cwd hooku i cíli každého doslovného absolutního `cd` (sjednocení; totéž sonda `.claude/…`
+  pod kořenem projektu a domovem — `cd W:/dev; cp -r sablona/. projekt` je `deny`, `AOPT-O40`). Čte se jen příkaz
+  z **povoleného výčtu** (`AOPT-O44`; README omezení 25): statementy z prostých příkazů oddělené `;`, `&&`, `||`. Doslovný
+  `cd` uvnitř závorek ani za ne-prostou hlavou se nečte — verdikt jako 0.4.1 (`AOPT-O45`). Ostatní `cd` (`pushd`, relativní
+  cíl, proměnná, `cd -`) a každý příkaz mimo výčet drží chování 0.3.0. Výčet nahradil seznam zakázaných konstrukcí
+  z `/code-review` kol 1 a 2 (CR-1, CR-3, CR-4, CR-9 – CR-11: tvar vedle doslovného `cd`, který hook četl špatně); kořen
+  a domov se poznají i jako `$PWD`, `$(pwd)`, Bash `$USERPROFILE` (CR-2) a s `/.` za proměnnou (`"$HOME/."`, kolo 3 CR-16). Čitelný je jen cíl `cd` z písmen, číslic, mezery a `. _ - / :` (dvojtečka jen za písmenem disku a žádná část nekončí tečkou ani mezerou; delta Grace `S042-N22`, `AOPT-O53`), který na disku v době, kdy hook běží, míří tam, kam je napsaný (ne jméno 8.3, junction / symlink, disk `subst` ani síťový; kolo 3 CR-13 – CR-15); příkaz se znakem mimo ASCII nebo `^` je mimo výčet. Mimo výčet je i PowerShell `$(` a Bash `\` kdekoli v textu, také v uvozovkách (brána Grace `S042-N13`), a doslovný `cd` se čte jen, když před ním stojí jen statementy `cd` (`S042-N14`, `AOPT-O52`); jiný statement před ním ani za ním (`New-Item`) může cíl na disku založit nebo nahradit, proto `New-Item` / `ni` jsou mezi zakázanými hlavami (`S042-N23`, `AOPT-O53`).
+
+### Známé meze → 0.4.3
+
+Díry, které má i 0.4.1 a které 0.4.2 neopravuje (`AOPT-O36`, `AOPT-O43`; README omezení 25; fixtura `task207-secrets.json`
+skupiny CR-5 až CR-8, CR-2b, CR-4b s verdiktem 0.4.1): nejistý příkaz drží jen cwd hooku (CR-5), tělo obalu nedědí adresář
+vnějšího `cd` (CR-6), cíl zápisu Git Bash `/x/…` se nepřevádí na `X:/…` (CR-7), jméno zdroje s proměnnou do chráněného
+adresáře (CR-8), kořen projektu jako výraz bez `$` (CR-2b), příkaz za `then` (CR-4b), relativní `.env.*` za doslovným `cd` se posoudí jako trackovaný podle cwd hooku (CR-12); dlouhý příkaz (desítky KB) hook nedoběhne do timeoutu 10 s (CR-17, změřeno i nad 0.4.1: 40 KB ≈ 33 s; → 0.4.3 (první položka), `ZSIN-Q3 = A`); `"cd"`, `cd..`, `cd/d` a `c^d` bez jiného doslovného `cd` hook jako změnu adresáře nepozná (CR-18); tělo obalu (i `bash.exe`, `sh.exe`) nedědí vnější `cd` (CR-19, rozšíření CR-6); absolutní cíl zápisu jiným pravopisem (jméno 8.3, typografické uvozovky, `^`) chráněný vzor mine (CR-20). Kandidáti GSD TASK-161.
+Meze nového čtení `cd` (`AOPT-O52`): disk se kontroluje v době, kdy hook běží — proces spuštěný dřív (na pozadí) ho může změnit mezi kontrolou a `cd` (`S042-N14`); povolený výčet nevidí změnu adresáře uvnitř funkce, aliasu nebo skriptu volaného jménem (`S042-N15`) ani externí nástroj volaný jménem, který z cíle udělá odkaz (`S042-N23`).
+
+### Čísla verzí
+
+Meze slíbené pro 0.4.2 v `[0.4.1]` se posouvají na 0.4.3 (TASK-190 / TASK-161). Oddíly `[0.4.1]` a starší se nepřepisují;
+README, `defaults.json` a komentáře skriptů nesou 0.4.3; mapa verzí v hlavičkách je `"0.3.2" = 0.4.3`.
+
 ## [0.4.1] — 2026-10-27
 
 **GSD TASK-195: nevynucené smazání lokální větve (`git branch -d`) bez zákazu; vynucené a vzdálené mazání dál `deny`.**

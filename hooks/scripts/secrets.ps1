@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   ASCII-ONLY zdroj (viz _common.ps1); lidske texty jsou v hooks/config/defaults.json.
-  Verze v komentarich (A179-O19, A179-O23 N6): "0.3.1" = vydani 0.4.0 (vyvijelo se pod 0.3.1), "0.3.2" = 0.4.2 (do GSD TASK-195 tu stalo 0.4.1; vydani 0.4.1 nese jen git branch -d, AOPT-O29).
+  Verze v komentarich (A179-O19, A179-O23 N6): "0.3.1" = vydani 0.4.0 (vyvijelo se pod 0.3.1), "0.3.2" = 0.4.3 (do GSD TASK-195 tu stalo 0.4.1, do GSD TASK-207 0.4.2 - vydani 0.4.2 nese jen opravu kopie a presunu; vydani 0.4.1 nese jen git branch -d, AOPT-O29).
   Do 0.4.0 (ZOPT-Q102) tu v SYNOPSIS stalo "konci deny nebo ask".
   Fail-closed stejne jako gate.ps1: vyjimka, vadny vstup i neznamy nastroj = exit 2.
 
@@ -146,11 +146,14 @@ function Test-GlobAimsAtProtectedPath([string]$GlobNorm, $Sec) {
 
 # Absolutni normalizovana cesta: relativni se pripoji k cwd hooku, `.` a `..` se sbali ciste retezcove
 # ([IO.Path]::GetFullPath nesaha na disk). Junction/symlink se NEresi (README omezeni 25).
-function Get-AbsoluteNormalPath([string]$Path) {
+# GSD TASK-207 (0.4.2): $BaseDir = adresar, vuci kteremu se relativni cesta dosazuje (vychozi cwd hooku); jen posouzeni
+# zapisu v Test-SecretPath (3) ho dosazuje z mnoziny Get-CwdReading.
+function Get-AbsoluteNormalPath([string]$Path, [string]$BaseDir = $null) {
     $n = ConvertTo-NormalPath $Path
     if ($n -eq '') { return '' }
     if ($n -notmatch '^([a-z]:/|/)') {
-        $cwd = ConvertTo-NormalPath ([string]$script:Cwd)
+        $baseRaw = if ($null -ne $BaseDir -and $BaseDir -ne '') { $BaseDir } else { [string]$script:Cwd }
+        $cwd = ConvertTo-NormalPath $baseRaw
         if ($cwd -ne '') { $n = $cwd.TrimEnd('/') + '/' + $n }
     }
     # R2 (/code-review kolo 2): `\` je oddelovac jen na Windows - jinde je to znak jmena a `..` by se nesbalilo.
@@ -165,6 +168,234 @@ function Test-CwdChange([string]$Command) {
     return [regex]::IsMatch([string]$Command, '(?i)(^|[\s;&|({])(cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)(\s|;|$)')
 }
 $script:CwdUncertain = $false
+# GSD TASK-207 (0.4.2, S042-N1, N4, N8, N9; Z117-Q23 = A): MNOZINA adresaru, ve kterych muze prikaz zapisovat relativni cestou
+# (cwd hooku + cil kazdeho doslovneho `cd`). Prazdna = jen cwd hooku (nastroje nad souborem).
+$script:CwdSet = @()
+# Kazdy vyskyt slova, ktere meni adresar - siroce (i za uvozovkou, `cd..` a `cd\` funkce PowerShellu), aby cteni nic nevynechalo.
+$script:CwdWordPattern = '(?i)(?<![\w.\-/\\:$@%])(cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)(?![\w\-])'
+# GSD TASK-207 (0.4.2, AOPT-O44, rozhodla Amber): doslovny `cd` se cte JEN v prikazu, ktery cely projde POVOLENYM VYCTEM
+# (Test-CwdAllowlisted) - jinak plati stav 0.4.1 "nejiste". Do kola 2 /code-review tu stal vycet zakazanych konstrukci
+# (skryvajici volani, zastrena slova, slova Bashe pred prikazem); kazde kolo v nem naslo dalsi tvar (CR-1 az CR-4,
+# CR-9 az CR-11), proto povoleny vycet: tvar, ktery hook nezna, = nejiste = deny jako v 0.4.1, nikdy ticho.
+#
+# Povoleno: statementy oddelene `;`, `&&`, `||` a koncem radku; v kazdem statementu prvni slovo = prosty nazev prikazu
+# (`^[A-Za-z][A-Za-z0-9._-]*$`, mimo $script:CwdAllowDenyHeads) a za nim argumenty. Argumenty smi nest uvozovky, glob a
+# v Bashi `$JMENO` / `${JMENO}`, v PowerShellu `$jmeno` / `$env:JMENO`; presmerovani `>`, `>>`, `<`.
+# Zakazano kdekoli v prikazu: `(`, `)`, `{`, `}`, roura `|`, samostatne `&`, zpetny apostrof, `@`, `[` / `]` a `::`
+# v PowerShellu, `$(` v PowerShellu i v uvozovkach, `\` v Bashi i v uvozovkach, `#` mimo uvozovky a heredoc `<<` v Bashi,
+# v Bashi `$` jinak nez pred jmenem promenne, neuzavrena uvozovka. Slovo zmeny adresare (`$script:CwdWordPattern`) jinde
+# nez jako prvni slovo statementu = nejiste; statement `cd` za jinym statementem = nejiste (brana Grace S042-N14).
+$script:CwdAllowDenyHeads = @(
+    'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', 'select', 'function', 'filter',
+    'time', 'coproc', 'exec', 'eval', 'source', 'alias', 'unalias', 'builtin', 'command', 'env', 'sudo', 'doas', 'xargs',
+    'nohup', 'nice', 'timeout', 'trap', 'declare', 'typeset', 'export', 'set', 'shopt', 'hash', 'enable', 'local', 'readonly',
+    'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'wsl',
+    'wsl.exe', 'start', 'call', 'iex', 'invoke-expression', 'invoke-command', 'icm', 'start-process', 'saps', 'start-job',
+    'invoke-item', 'ii', 'set-alias', 'new-alias', 'sal', 'nal', 'import-module', 'ipmo', 'new-module', 'nmo',
+    'new-psdrive', 'ndr', 'mount', 'subst', 'subst.exe', 'net', 'net.exe', 'push-location', 'pop-location', 'pushd', 'popd',
+    'foreach-object', 'where-object', 'invoke-command', 'new-variable', 'set-variable', 'set-item', 'si',
+    # Delta Grace S042-N23, AOPT-O53: v PowerShellu je poloha retezec cesty - `New-Item -ItemType Junction` za `Set-Location`
+    # udela z cile odkaz na miste a dalsi relativni zapis jde za nim.
+    'new-item', 'ni'
+)
+function Test-CwdAllowlisted([string]$Command, [bool]$IsBash) {
+    $t = [string]$Command
+    if ($t.Contains('`')) { return $false }
+    # /code-review kolo 3 CR-13, CR-14: znak mimo ASCII (PowerShell bere typograficke uvozovky a pomlcky jako ' " -) a `^`
+    # (escape cmd) - hook je necte jako shell, proto mimo vycet.
+    if ($t -match '[^\x00-\x7F]' -or $t.Contains('^')) { return $false }
+    if ($IsBash) {
+        if ($t.Contains('<<')) { return $false }
+        # /code-review kolo 3 CR-17: jeden pruchod regexem (drive Substring za kazdym `$` = kvadraticky cas nad dlouhym prikazem)
+        if ([regex]::IsMatch($t, '\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})')) { return $false }
+        # Brana Grace S042-N13 (B), AOPT-O52: `\` KDEKOLI (i v uvozovkach) - escapovana uvozovka uvnitr "..." rozhodi sledovani
+        # uvozovek nize a kod Bashe by se cetl jako text v uvozovkach.
+        if ($t.Contains('\')) { return $false }
+    } else {
+        if ($t.Contains('@') -or $t.Contains('::')) { return $false }
+        # Brana Grace S042-N13 (P), AOPT-O52: podvyraz `$(` se v PowerShellu vykona i uvnitr dvojitych uvozovek.
+        if ($t.Contains('$(')) { return $false }
+    }
+    $segments = New-Object System.Collections.ArrayList
+    $buf = New-Object System.Text.StringBuilder
+    $q = [char]0
+    $n = $t.Length
+    for ($i = 0; $i -lt $n; $i++) {
+        $c = $t[$i]
+        if ($q -ne [char]0) {
+            if ($c -eq $q) { $q = [char]0 }
+            [void]$buf.Append($c); continue
+        }
+        if ($c -eq '"' -or $c -eq "'") { $q = $c; [void]$buf.Append($c); continue }
+        if ('(){}'.IndexOf($c) -ge 0) { return $false }
+        if (-not $IsBash -and ($c -eq '[' -or $c -eq ']')) { return $false }
+        if ($IsBash -and $c -eq '#') { return $false }
+        if ($c -eq ';' -or $c -eq "`n" -or $c -eq "`r") { [void]$segments.Add($buf.ToString()); [void]$buf.Clear(); continue }
+        if ($c -eq '&' -or $c -eq '|') {
+            if (($i + 1) -lt $n -and $t[$i + 1] -eq $c) { [void]$segments.Add($buf.ToString()); [void]$buf.Clear(); $i++; continue }
+            return $false
+        }
+        [void]$buf.Append($c)
+    }
+    if ($q -ne [char]0) { return $false }
+    [void]$segments.Add($buf.ToString())
+    $cwdHeads = 0
+    $seenOther = $false
+    foreach ($s in $segments) {
+        $s = ([string]$s).Trim()
+        if ($s -eq '') { continue }
+        $head = ($s -split '\s+', 2)[0]
+        if ($head -notmatch '^[A-Za-z][A-Za-z0-9._\-]*$') { return $false }
+        if ($script:CwdAllowDenyHeads -contains $head.ToLowerInvariant()) { return $false }
+        if ([regex]::IsMatch($head, ('^' + $script:CwdWordPattern.Substring(4) + '$'), 'IgnoreCase')) {
+            # Brana Grace S042-N14, AOPT-O52: doslovny `cd` se cte jen, kdyz pred nim stoji jen statementy `cd` (kazdy cteny
+            # v Get-CwdReading, jinak nejiste). Jiny statement pred `cd` muze cil na disku zalozit nebo nahradit (odkaz,
+            # `subst`) driv, nez `cd` probehne - kontrola na disku (Test-CwdTargetPlain) vidi stav v dobe, kdy hook bezi.
+            if ($seenOther) { return $false }
+            $cwdHeads++
+        } else {
+            $seenOther = $true
+        }
+    }
+    # kazde slovo zmeny adresare musi byt prvnim slovem statementu (ne v argumentu, ne v uvozovkach)
+    if ([regex]::Matches($t, $script:CwdWordPattern).Count -ne $cwdHeads) { return $false }
+    return $true
+}
+
+# Cil `cd` za pozici $Start (hned za slovem prikazu), nebo $null = necitelny. Citelny je jen JEDEN doslovny ABSOLUTNI cil bez
+# expanze (promenna, glob, `~`, substituce, prepinac, `-`), za kterym konci statement. Na Windows je absolutni jen `X:/...`;
+# v Bashi i tvar Git Bash `/x/...` (prevede se na `X:/...`), jiny `/...` necitelny (koren MSYS hook nezna). `\` v Bashi je escape -
+# necitelny. Disk se necte: mnozina v Get-CwdReading drzi i adresar pred `cd`, takze selhany `cd` nic neskryje.
+function Read-CwdTarget([string]$Text, [int]$Start, [bool]$IsBash) {
+    $n = $Text.Length
+    $i = $Start
+    if ($i -ge $n -or ($Text[$i] -ne ' ' -and $Text[$i] -ne "`t")) { return $null }
+    while ($i -lt $n -and ($Text[$i] -eq ' ' -or $Text[$i] -eq "`t")) { $i++ }
+    if (-not $IsBash) {
+        $pm = $script:CwdPathParamRegex.Match($Text, $i)
+        if ($pm.Success) { $i += $pm.Length }
+    }
+    if ($i -ge $n) { return $null }
+    $q = $Text[$i]
+    if ($q -eq '"' -or $q -eq "'") {
+        $close = $Text.IndexOf($q, $i + 1)
+        if ($close -lt 0) { return $null }
+        $tok = $Text.Substring($i + 1, $close - $i - 1)
+        $j = $close + 1
+        if ($tok -match '[\$`"'']') { return $null }
+    } else {
+        $j = $i
+        while ($j -lt $n -and (" `t`n`r;&|)}").IndexOf($Text[$j]) -lt 0) { $j++ }
+        $tok = $Text.Substring($i, $j - $i)
+        if ($tok -match '[\$`"''*?\[\]{}()!%<>#]') { return $null }
+    }
+    if ($tok -eq '' -or $tok.StartsWith('-') -or $tok.StartsWith('~')) { return $null }
+    if ($IsBash -and $tok.Contains('\')) { return $null }
+    while ($j -lt $n -and ($Text[$j] -eq ' ' -or $Text[$j] -eq "`t")) { $j++ }
+    if ($j -lt $n -and ("`n`r;&|)}").IndexOf($Text[$j]) -lt 0) { return $null }
+    $p = $tok.Replace('\', '/')
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+        if ($IsBash -and $p -match '^/([A-Za-z])(/.*)?$') {
+            $rest = if ($Matches[2]) { [string]$Matches[2] } else { '/' }
+            $p = $Matches[1] + ':' + $rest
+        }
+        if ($p -notmatch '^[A-Za-z]:/') { return $null }
+    } elseif (-not $p.StartsWith('/')) {
+        return $null
+    }
+    # /code-review kolo 3 CR-13 - CR-15: citelny je jen cil z pismen, cislic, mezery a `. _ - / :` (bez `~` kratkeho jmena 8.3,
+    # `^`, typografickych uvozovek; dvojtecka jen za pismenem disku, zadna cast s teckou / mezerou na konci - S042-N22), ktery
+    # na disku nemiri jinam, nez jak je napsany (Test-CwdTargetPlain).
+    if ($p -notmatch '^[A-Za-z0-9 ._/:\-]+$') { return $null }
+    # Delta Grace S042-N22, AOPT-O53: Git Bash a Win32 ctou dva pravopisy jinak - dvojtecku mimo pozici disku (Git Bash ji
+    # ulozi jako jiny znak, .NET ji cte jako proud nebo cestu relativni k disku) a casti s teckou / mezerou na konci (Win32 je
+    # zahodi, Git Bash ne). Test-CwdTargetPlain by takovou cestu vzal za prostou -> nejiste (jako 0.4.1).
+    $body = if ($p -match '^[A-Za-z]:') { $p.Substring(2) } else { $p }
+    if ($body.Contains(':')) { return $null }
+    foreach ($part in $body.Split('/')) {
+        if ($part -eq '' -or $part -eq '.' -or $part -eq '..') { continue }
+        if ($part.EndsWith('.') -or $part.EndsWith(' ')) { return $null }
+    }
+    $abs = Get-AbsoluteNormalPath $p
+    if (-not (Test-CwdTargetPlain $abs)) { return $null }
+    return $abs
+}
+
+# /code-review kolo 3 CR-15: cil `cd` jinym pravopisem tehoz adresare (kratke jmeno 8.3, junction / symlink, disk `subst`,
+# sitovy disk) by relativni zapis posoudil mimo chraneny vzor - v 0.4.1 ho drzel stav "nejiste". Cil je citelny, jen kdyz
+# kazda EXISTUJICI cast cesty ma na disku presne toto jmeno (vycet slozky rodice; jmeno 8.3 vrati dlouhe jmeno) a neni bodem
+# reparse, a disk neni `subst` ani sitovy. Neexistujici cast konci kontrolu (`cd` do ni selze; mnozina drzi i cwd hooku) -
+# plati jen proto, ze pred ctenym `cd` nestoji jiny statement, ktery by ji zalozil (Test-CwdAllowlisted, brana Grace S042-N14).
+# Disk se cte v dobe, kdy hook bezi; proces spusteny drive (na pozadi) ho muze zmenit mezi kontrolou a `cd` (mez README 25).
+$script:CwdPathParamRegex = [regex]::new('\G(?i)-(path|literalpath|lp)[ \t]+')
+$script:CwdSubstDrives = $null
+function Test-CwdTargetPlain([string]$Abs) {
+    if ([System.IO.Path]::DirectorySeparatorChar -ne '\') { $segs = @($Abs.TrimStart('/').Split('/')); $cur = '/' }
+    else {
+        if ($Abs -notmatch '^([A-Za-z]):') { return $false }
+        $drive = $Matches[1].ToUpperInvariant()
+        try {
+            $di = New-Object System.IO.DriveInfo ($drive + ':')
+            if ($di.DriveType -eq [System.IO.DriveType]::Network) { return $false }
+        } catch { return $false }
+        if ($null -eq $script:CwdSubstDrives) {
+            $script:CwdSubstDrives = @()
+            $exe = [System.IO.Path]::Combine([string]$env:SystemRoot, 'System32', 'subst.exe')
+            if (-not [string]::IsNullOrWhiteSpace([string]$env:SystemRoot) -and [System.IO.File]::Exists($exe)) {
+                $script:CwdSubstDrives = @(& $exe 2>$null | ForEach-Object { if ([string]$_ -match '^([A-Za-z]):') { $Matches[1].ToUpperInvariant() } })
+            }
+        }
+        if (@($script:CwdSubstDrives) -contains $drive) { return $false }
+        $segs = @($Abs.Substring(2).TrimStart('/').Split('/'))
+        $cur = $drive + ':\'
+    }
+    foreach ($s in $segs) {
+        if ($s -eq '' -or $s -eq '.') { continue }
+        if ($s -eq '..') { return $false }
+        # .NET, ne Join-Path / Test-Path: ty na disku, ktery neexistuje, hodi chybu (CI runner bez `W:` - interni chyba hooku)
+        $next = [System.IO.Path]::Combine($cur, $s)
+        if (-not ([System.IO.Directory]::Exists($next) -or [System.IO.File]::Exists($next))) {
+            # Brana Grace S042-N17, AOPT-O52: Exists vraci false i pri odepreni pristupu, neplatnem jmenu nebo prilis dlouhe
+            # ceste. Prosty (chybejici) je cil jen, kdyz GetAttributes rekne "nenalezeno"; jina chyba = neni prosty.
+            try { [void][System.IO.File]::GetAttributes($next) }
+            catch [System.IO.FileNotFoundException] { return $true }
+            catch [System.IO.DirectoryNotFoundException] { return $true }
+            catch { return $false }
+            return $false
+        }
+        try {
+            $hits = @([System.IO.Directory]::GetFileSystemEntries($cur, $s) | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+            if (@($hits | Where-Object { $_ -ieq $s }).Count -eq 0) { return $false }
+            if (([System.IO.File]::GetAttributes($next) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        } catch { return $false }
+        $cur = $next
+    }
+    return $true
+}
+
+# Kde muze prikaz zapisovat relativni cestou (GSD TASK-207, 0.4.2). Bez slova `cd` (Test-CwdChange) = cwd hooku, jako drive.
+# Se slovem `cd`: prikaz mimo povoleny vycet (Test-CwdAllowlisted, AOPT-O44) = NEJISTE jako do 0.4.1. V povolenem prikazu se
+# cte KAZDY vyskyt slova ($script:CwdWordPattern): kdyz je kazdy `cd` / `chdir` / `Set-Location` / `sl` s citelnym cilem
+# (Read-CwdTarget), je mnozina = cwd hooku + vsechny cile - SJEDNOCENI, nikdy nahrada: `cd` v podmince (`&&`, `||`) nebo
+# selhany `cd` tak nic neskryje (S042-N4). Jiny `cd` (relativni cil, `cd -`, promenna, `cd..`) = NEJISTE. Nejiste cteni
+# = jen cwd hooku, jako do 0.4.1 (mez README 25, /code-review kolo 1 CR-5, kandidat 0.4.3, AOPT-O43).
+function Get-CwdReading([string]$Command) {
+    $base = [string]$script:Cwd
+    $unsure = @{ Uncertain = $true; Set = @($base) }
+    if (-not (Test-CwdChange $Command)) { return @{ Uncertain = $false; Set = @($base) } }
+    $isBash = ($script:ToolName -eq 'Bash')
+    if (-not (Test-CwdAllowlisted $Command $isBash)) { return $unsure }
+    $set = New-Object System.Collections.ArrayList
+    [void]$set.Add($base)
+    foreach ($m in [regex]::Matches($Command, $script:CwdWordPattern)) {
+        $word = $m.Groups[1].Value.ToLowerInvariant()
+        if (@('cd', 'chdir', 'set-location', 'sl') -notcontains $word) { return $unsure }
+        $target = Read-CwdTarget $Command ($m.Index + $m.Length) $isBash
+        if ($null -eq $target -or $target -eq '') { return $unsure }
+        [void]$set.Add($target)
+    }
+    return @{ Uncertain = $false; Set = @($set) }
+}
 
 # A179-O20 / CR-AL1 (Amber 2026-10-23): shell rozvine i `[...]` a v Bashi `{a,b}`, nejen `*` a `?` - `cat .en[v]`,
 # `cat ~/.aws/credential[s]`, `cat {.env,x}` do teto opravy prosly tichem (dira 0.3.0). Skupina se ROZVINE na doslovne
@@ -172,7 +403,7 @@ $script:CwdUncertain = $false
 # trefi-li nektery chraneny soubor, je cela cesta glob mirici na tajemstvi (`wildcardPath`, deny). Negace a tridy se
 # rozviji nad abecedou jmen souboru (CR-AN3). Co rozvinout nejde (`/` ve skupine, neznama trida, rada s krokem, nulami
 # doplnena rada) nebo by dalo vic nez $Limit kandidatu, = $null a volajici posoudi nadmnozinu (CR-AM5). Prevod skupin
-# na regex globu (bez vyctu) = verze 0.4.2 (GSD TASK-190).
+# na regex globu (bez vyctu) = verze 0.4.3 (GSD TASK-190).
 # Abeceda je mez: znak mimo ni (velke pismeno po normalizaci cesty neni, mezera, diakritika) negace nerozvine.
 $script:GlobAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789._-'
 $script:GlobClassChars = @{
@@ -427,13 +658,25 @@ function Test-SecretPath([string]$Path, [bool]$IsWrite, $Config, [bool]$AllowGlo
     # R2 (/code-review kolo 2): navic (a) cokoli pod korenem PRAVE BEZICIHO pluginu (`$PluginRoot` - pokryje i
     # `--plugin-dir` a jiny CLAUDE_CONFIG_DIR) a (b) relativni cil v prikazu, ktery meni adresar - tam se cwd hooku
     # nevi, takze plati vzor 0.2.0 (`hooks/hooks.json`, `hooks/config/*` kdekoli).
-    $abs = Get-AbsoluteNormalPath $Path
+    # GSD TASK-207 (0.4.2, S042-N1): absolutni tvar se dosazuje ke KAZDEMU adresari z mnoziny Get-CwdReading (cwd hooku + cile
+    # doslovnych `cd`) - chraneny je zapis, kdyz sedne aspon v jednom. Mnozinu bere jeste Test-RootOrHomeDir (sonda
+    # `.claude/...` pod korenem / domovem); vetev `.env` (Test-GitTracked) bere dal cwd hooku.
     $rootNorm = (ConvertTo-NormalPath $script:PluginRootPath).TrimEnd('/')
-    $underRoot = ($rootNorm -ne '' -and $abs.StartsWith($rootNorm + '/hooks/'))
+    $selfPatterns = @(Get-Field $sec 'selfProtectPathPatterns' @())
+    $bases = @($script:CwdSet)
+    if ($bases.Count -eq 0) { $bases = @([string]$script:Cwd) }
+    $underRoot = $false
+    $absHit = $false
+    if ($IsWrite) {
+        foreach ($b in $bases) {
+            $abs = Get-AbsoluteNormalPath $Path ([string]$b)
+            if ($rootNorm -ne '' -and $abs.StartsWith($rootNorm + '/hooks/')) { $underRoot = $true }
+            if (Test-AnyPattern $abs $selfPatterns) { $absHit = $true }
+        }
+    }
     $relUncertain = ($script:CwdUncertain -and $norm -notmatch '^([a-z]:/|/)' -and
                      $norm -match '(^|/)hooks/(hooks\.json|config/[^/]+)$')
-    if ($IsWrite -and ($underRoot -or $relUncertain -or (Test-AnyPattern $norm @(Get-Field $sec 'selfProtectPathPatterns' @())) -or
-                       (Test-AnyPattern $abs @(Get-Field $sec 'selfProtectPathPatterns' @())))) {
+    if ($IsWrite -and ($underRoot -or $relUncertain -or (Test-AnyPattern $norm $selfPatterns) -or $absHit)) {
         # A179-O3 (Q16): agent nesmi umet vypnout vlastni pojistku - politika `selfProtect` je `deny` a prepis ji uvolnit nesmi.
         return (New-PolicyVerdict $sec 'selfProtect' (([string](Get-Field $shapes 'selfProtect' '{path}')).Replace('{path}', [string]($Path))))
     }
@@ -644,22 +887,58 @@ $script:AncestorProbe = @('.claude/settings.json', '.claude/settings.local.json'
 function Test-RootOrHomeDir([string]$Dir) {
     $d = ((([string]$Dir) -replace '\\', '/').Trim('"', "'")).TrimEnd('/')
     if ($d -eq '' -or $d -match '^\.(/\.)*$') { return $true }
+    # /code-review kolo 3 CR-16: `"$HOME/."`, `"${HOME}/./"` - casti `.` za promennou se zahodi (tvar je pak `$HOME`); `..` za
+    # promennou korene / domova = jako koren (sonda `.claude/...`; 0.4.1 tu zamitala smycka "adresar neznamy").
+    if ($d -match '^[\$%~]' -and $d.Contains('/')) {
+        $vs = @($d.Split('/'))
+        $vh = Test-RootOrHomeDir ([string]$vs[0])
+        $rest = @($vs | Select-Object -Skip 1 | Where-Object { $_ -ne '' -and $_ -ne '.' })
+        if ($vh -and @($rest | Where-Object { $_ -eq '..' }).Count -gt 0) { return $true }
+        if ($vh -and $rest.Count -eq 0) { return $true }
+    }
     if ($d -match '^(?i)(~|\$home|\$\{home\}|\$env:(userprofile|home|claude_project_dir)|%userprofile%|\$\{?claude_project_dir\}?)$') { return $true }
+    # /code-review kolo 1 CR-2: aktualni adresar a domov dalsimi tvary s `$` / `%` (`$PWD`, `$(pwd)`, Bash `$USERPROFILE`, `%CD%`) -
+    # do 0.4.1 je zamitala smycka "adresar neznamy" (odhad pod `$`-adresarem -> `.claude/...`), od 0.4.2 je musi poznat tady.
+    # Tvar bez `$` / `%` (`(Get-Location)`) 0.4.1 propoustela - mez README 25, kandidat 0.4.3 (AOPT-O43).
+    if ($d -match '^(?i)(\$\{?pwd\}?|\$env:pwd|\$\((pwd|get-location|gl)\)|\$\{?userprofile\}?|%cd%|%homepath%|\$\{?oldpwd\}?)$') { return $true }
     if ($d.Contains('$') -or $d.Contains('%')) { return $false }
-    $abs = (Get-AbsoluteNormalPath $d).TrimEnd('/')
-    if ($abs -eq '') { return $false }
-    foreach ($r in @($script:Cwd, $env:CLAUDE_PROJECT_DIR, $env:USERPROFILE, $env:HOME)) {
-        if ([string]::IsNullOrWhiteSpace([string]$r)) { continue }
-        if ((Get-AbsoluteNormalPath ([string]$r)).TrimEnd('/') -eq $abs) { return $true }
+    # GSD TASK-207 (0.4.2): relativni cil se dosazuje ke kazdemu adresari z mnoziny Get-CwdReading - `cd C:/Users; cp -r
+    # X/. tomas` miri do domova. Do 0.4.1 to drzel vzor "relativni cil za `cd`" (sonda `tomas/hooks/hooks.json`).
+    $bases = @($script:CwdSet)
+    if ($bases.Count -eq 0) { $bases = @([string]$script:Cwd) }
+    foreach ($b in $bases) {
+        $abs = (Get-AbsoluteNormalPath $d ([string]$b)).TrimEnd('/')
+        if ($abs -eq '') { continue }
+        foreach ($r in @($script:Cwd, $env:CLAUDE_PROJECT_DIR, $env:USERPROFILE, $env:HOME)) {
+            if ([string]::IsNullOrWhiteSpace([string]$r)) { continue }
+            if ((Get-AbsoluteNormalPath ([string]$r)).TrimEnd('/') -eq $abs) { return $true }
+        }
     }
     return $false
 }
 # $Deep: kopie prenasi i podadresare (rekurze, `mv`) - jen tehdy muze vzniknout `<cil>/.claude/...`.
+# GSD TASK-207 (0.4.2): kazde domyslene jmeno se zapise do $script:CopyGuessDir (jmeno -> adresar, pod ktery ho sonda pridala).
+# Cte ho smycka "adresar neznamy" na konci Get-CopyWriteTarget (S042-N3) a zprava zamitnuti ("odhad", S042-N2).
+function Reset-CopyGuess {
+    $script:CopyGuessDir = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $script:CopyFromCmd = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    # adresare sondy za cilem se zastupnym znakem (`"$D/settings.js*"`) - chranene jmeno muze stat v cili, smycka je bere
+    $script:CopyGlobDir = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+}
+Reset-CopyGuess
+function Add-CopyGuess($Out, [string]$Path, [string]$Dir) {
+    [void]$Out.Add($Path)
+    if (-not $script:CopyGuessDir.ContainsKey($Path)) { $script:CopyGuessDir[$Path] = $Dir }
+}
 function Add-ProtectedChildProbe($Out, [string]$Dir, [bool]$Deep = $false) {
     $d = ([string]$Dir).TrimEnd('/', '\')
     if ($d -eq '') { $d = '.' }
-    foreach ($p in $script:ProtectedChildProbe) { [void]$Out.Add($d + '/' + $p) }
-    if ($Deep -and (Test-RootOrHomeDir $d)) { foreach ($p in $script:AncestorProbe) { [void]$Out.Add($d + '/' + $p) } }
+    foreach ($p in $script:ProtectedChildProbe) { Add-CopyGuess $Out ($d + '/' + $p) $d }
+    if ($Deep -and (Test-RootOrHomeDir $d)) { foreach ($p in $script:AncestorProbe) { Add-CopyGuess $Out ($d + '/' + $p) $d } }
+}
+# Je jmeno domyslene (ne z prikazu)? Plati pro posledni volani Get-CopyWriteTarget.
+function Test-CopyGuess([string]$Path) {
+    return ($script:CopyGuessDir.ContainsKey($Path) -and -not $script:CopyFromCmd.Contains($Path))
 }
 # A117-N23: zastupne znaky Bash i PowerShellu - `*`, `?`, `[...]`, Bash `{a,b}`.
 $script:GlobCharPattern = '[\*\?\[\]\{\}]'
@@ -675,6 +954,7 @@ function Get-GlobFreeParent([string]$Path) {
 
 function Get-CopyWriteTarget($Argv, [string]$Exe) {
     $out = New-Object System.Collections.ArrayList
+    Reset-CopyGuess
     # A117-N26: `-Recurse:$false` NENI rekurze - Expand-ColonParameter by `:$false` zahodil a zbyl by `-Recurse`.
     $Tokens = New-Object System.Collections.ArrayList
     foreach ($x in $Argv) {
@@ -743,6 +1023,7 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
     if (-not $isRobo -and -not $isRename -and $script:CopyMoveExe -notcontains $Exe) { return ,@($out) }
     $winSwitch = ($isRobo -or $Exe -eq 'xcopy' -or $Exe -eq 'copy' -or $Exe -eq 'move' -or $Exe -eq 'ren')
     $positional = New-Object System.Collections.ArrayList
+    $posExpr = New-Object System.Collections.ArrayList
     $sources = New-Object System.Collections.ArrayList
     $targetDirs = New-Object System.Collections.ArrayList
     $dest = $null
@@ -780,10 +1061,15 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             if ($t -match '^(?i)/(e|s|mir)$') { $recursive = $true }
             continue
         }
-        if ($rawTok -match '^[\(\$@]') { $exprSource = $true }
+        # GSD TASK-207 (0.4.2, S042-N5): vyraz / promenna v POZICNIM argumentu zdroj neznamym dela jen tehdy, kdyz se ten
+        # argument stane ZDROJEM - do 0.4.1 i cil (`Copy-Item a.txt "$s-a.txt"` mel "neznamy zdroj"). Rozhodne se nize, az je
+        # jasne, ktery pozicni je cil (posledni, ne-li `-Destination` / `-t`).
+        [void]$posExpr.Add([bool]($rawTok -match '^[\(\$@]'))
         [void]$positional.Add($t)
     }
     if ($isRename) {
+        # Prejmenovani beze zmeny proti 0.4.1: vyraz v kteremkoli pozicnim argumentu = adresar zdroje neznamy.
+        if ($posExpr -contains $true) { $exprSource = $true }
         # Rename-Item <cesta> <nove jmeno>: cil = adresar zdroje + nove jmeno (nove jmeno je jen jmeno, ne cesta).
         $src = if ($sources.Count -gt 0) { [string]$sources[0] } elseif ($positional.Count -gt 0) { [string]$positional[0] } else { '' }
         if ($null -eq $newName) {
@@ -795,8 +1081,8 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             # A117-N23: `Get-Item .claude\x.json | Rename-Item -NewName settings.json` - adresar zdroje neznamy (roura,
             # vyraz): fail-closed - nove jmeno se zkusi ve vsech chranenych adresarich.
             # `hooks/config/` chrani KAZDE jmeno - tam jen jmena, ktera plugin opravdu nese (jinak by se ptala kazda roura do Rename-Item).
-            foreach ($pd in @('.claude', '.claude/plugins/_/hooks')) { [void]$out.Add($pd + '/' + $newName) }
-            if ($script:ProtectedChildProbe -contains ([string]$newName).ToLowerInvariant()) { [void]$out.Add('.claude/plugins/_/hooks/config/' + $newName) }
+            foreach ($pd in @('.claude', '.claude/plugins/_/hooks')) { Add-CopyGuess $out ($pd + '/' + $newName) $pd }
+            if ($script:ProtectedChildProbe -contains ([string]$newName).ToLowerInvariant()) { Add-CopyGuess $out ('.claude/plugins/_/hooks/config/' + $newName) '.claude/plugins/_/hooks/config' }
             Add-ProtectedChildProbe $out $newName
             return ,@($out)
         }
@@ -824,14 +1110,17 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
     }
     if ($null -ne $dest) {
         [void]$targets.Add($dest)
-        foreach ($p in $positional) { [void]$sources.Add($p) }
+        for ($k = 0; $k -lt $positional.Count; $k++) { [void]$sources.Add($positional[$k]); if ($posExpr[$k]) { $exprSource = $true } }
     } elseif ($targetDirs.Count -gt 0) {
-        foreach ($p in $positional) { [void]$sources.Add($p) }
+        for ($k = 0; $k -lt $positional.Count; $k++) { [void]$sources.Add($positional[$k]); if ($posExpr[$k]) { $exprSource = $true } }
     } elseif ($positional.Count -ge 2 -or ($positional.Count -ge 1 -and $sources.Count -gt 0)) {
         [void]$targets.Add($positional[$positional.Count - 1])
-        for ($k = 0; $k -lt $positional.Count - 1; $k++) { [void]$sources.Add($positional[$k]) }
+        for ($k = 0; $k -lt $positional.Count - 1; $k++) { [void]$sources.Add($positional[$k]); if ($posExpr[$k]) { $exprSource = $true } }
+    } elseif ($posExpr -contains $true) {
+        # jediny pozicni bez cile (`cp "$S"`) - jako do 0.4.1
+        $exprSource = $true
     }
-    foreach ($tg in $targets) { [void]$out.Add([string]$tg) }
+    foreach ($tg in $targets) { [void]$out.Add([string]$tg); [void]$script:CopyFromCmd.Add([string]$tg) }
     $dirs = @($targets) + @($targetDirs)
     # A117-N15 (adresarovy zdroj bez prepinace rekurze): `mv` / `move` / `Move-Item` presune adresar cely (`mv src/.claude .`,
     # `mv cfg .claude`, kdyz `.claude` neexistuje); `xcopy cfg .claude` zkopiruje obsah `cfg` primo do cile. `cp` / `Copy-Item`
@@ -844,6 +1133,8 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             $gp = Get-GlobFreeParent ([string]$d)
             $dn = (([string]$d) -replace '\\', '/').TrimEnd('/')
             $leafParent = $(if ($dn.Contains('/')) { $dn.Substring(0, $dn.LastIndexOf('/')) } else { '.' })
+            $gpDir = ([string]$gp).TrimEnd('/', '\'); if ($gpDir -eq '') { $gpDir = '.' }
+            [void]$script:CopyGlobDir.Add($gpDir)
             # zastupny znak jen v listu (`.claude/settings.js*`) = soubor v tom adresari; vys (`.cl*/x`) = i podadresar
             Add-ProtectedChildProbe $out $gp ($recursive -or $isMove -or $gp -ne $leafParent)
             continue
@@ -864,6 +1155,7 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
             if ($leaf -match $script:GlobCharPattern -or $leaf -eq '.' -or $leaf -eq '') { $unknown = $true; $namesUnknown = $true; continue }
             $composed = ([string]$d).TrimEnd('/', '\') + '/' + $leaf
             [void]$out.Add($composed)
+            [void]$script:CopyFromCmd.Add($composed)
             # rekurzivni kopie adresare `x` do `d` vytvori `d/x/...` - sonda i tam (`cp -r src/.claude .`)
             if ($recursive -or $isMove) { Add-ProtectedChildProbe $out $composed }
         }
@@ -871,12 +1163,28 @@ function Get-CopyWriteTarget($Argv, [string]$Exe) {
     }
     # A117-N17 / N23: cil, jehoz adresar je promenna nebo vyraz (`Copy-Item x (Join-Path $d settings.json)`,
     # `cp settings.json $D/`), se chranenym jmenem - adresar neznamy, fail-closed: jmeno se zkusi v chranenych adresarich.
+    # GSD TASK-207 (0.4.2, S042-N3, N12): jen jmena Z PRIKAZU (cil a slozene `<cil>/<list zdroje>`) a domyslena jmena pod
+    # adresarem sondy, jehoz posledni cast je `hooks`, `config` nebo `.claude` (bez ohledu na velikost pismen) - tam viditelna
+    # cast cile chraneny adresar JE (`"$D/hooks"`) - a pod adresarem pred zastupnym znakem cile (`"$D/settings.js*"`). Do 0.4.1 smycka sla i pres odhady pod libovolnym cilem, takze odhad
+    # `$s-a.txt/settings.json` pridal `.claude/settings.json` (B1, B2, B4) a cil jen v promenne (`cp -r cfg/. "$D"`) byl deny -
+    # od 0.4.2 ticho (ZSIN-Q1 = B, README omezeni 25). Pridana jmena jsou odhad (zprava).
     foreach ($w in @($out)) {
-        $wn = ([string]$w) -replace '\\', '/'
+        $ws = [string]$w
+        if (-not $script:CopyFromCmd.Contains($ws)) {
+            if (-not $script:CopyGuessDir.ContainsKey($ws)) { continue }
+            $gdRaw = [string]$script:CopyGuessDir[$ws]
+            $gd = ($gdRaw -replace '\\', '/').TrimEnd('/')
+            # /code-review kolo 2 CR-9: KTERAKOLI viditelna cast adresare sondy (ne jen posledni) - `"$D/hooks/."`,
+            # `"$D/hooks/config/.."` maji posledni cast `.` / `..`. Hranice AOPT-O39: viditelne hooks / config / .claude = deny.
+            $gsegs = @($gd.ToLowerInvariant().Split('/'))
+            $gVisible = @($gsegs | Where-Object { @('hooks', 'config', '.claude') -contains $_ }).Count -gt 0
+            if (-not $gVisible -and -not $script:CopyGlobDir.Contains($gdRaw)) { continue }
+        }
+        $wn = $ws -replace '\\', '/'
         if (-not ($wn.Contains('$') -or $wn.StartsWith('(') -or $wn.Contains('%'))) { continue }
         $wl = $wn.TrimEnd('/'); $wl = $wl.Substring($wl.LastIndexOf('/') + 1).ToLowerInvariant()
         if ($script:ProtectedChildProbe -notcontains $wl) { continue }
-        foreach ($pd in @('.claude', '.claude/plugins/_/hooks', '.claude/plugins/_/hooks/config')) { [void]$out.Add($pd + '/' + $wl) }
+        foreach ($pd in @('.claude', '.claude/plugins/_/hooks', '.claude/plugins/_/hooks/config')) { Add-CopyGuess $out ($pd + '/' + $wl) $pd }
     }
     return ,@($out)
 }
@@ -948,8 +1256,9 @@ function Get-PathCandidate([string]$Command, $Config = $null) {
         $tokens = Expand-ColonParameter $argv
         # Z117-Q25 = A (Tom 2026-10-08 21:24): CIL kopie / presunu je ZAPIS. Do 0.3.0 byly argumenty `cp`/`Copy-Item`
         # jen ctenim, takze `cp x .claude/settings.json` ochranu selfProtect obesel (dira uz v 0.2.0).
+        # GSD TASK-207 (0.4.2, S042-N2): `Guess` = jmeno si hook domyslel (neni v prikazu) - meni jen zneni zpravy, ne verdikt.
         foreach ($w in (Get-CopyWriteTarget $argv $subExe)) {
-            [void]$out.Add(@{ Value = $w; AllowGlob = $false; IsWrite = $true })
+            [void]$out.Add(@{ Value = $w; AllowGlob = $false; IsWrite = $true; Guess = (Test-CopyGuess ([string]$w)) })
         }
         # A117-N17: `dd if=<soubor>` je cteni (`of=` vyse zapis).
         if ($subExe -eq 'dd') { foreach ($x in $argv) { if ([string]$x -match '^if=(.+)$') { [void]$out.Add(@{ Value = $Matches[1]; AllowGlob = $false; IsWrite = $false }) } } }
@@ -1593,6 +1902,8 @@ function Test-NestedSecretCommand([string]$Inner, [string]$ShellTool, $Config, [
     $prevTool = $script:ToolName
     $prevEsc = Get-ScannerEscape
     $prevCwd = $script:CwdUncertain
+    # GSD TASK-207 (0.4.2, S042-N8): `cd` v tele obalu (`bash -c "cd ..."`) do vnejsiho prikazu nepatri - mnozina se obnovi.
+    $prevCwdSet = @($script:CwdSet)
     try {
         if ($ShellTool -ne '') { $script:ToolName = $ShellTool; Set-ScannerEscape $ShellTool }
         return (Test-SecretCommand $Inner $Config $Depth)
@@ -1600,6 +1911,7 @@ function Test-NestedSecretCommand([string]$Inner, [string]$ShellTool, $Config, [
         $script:ToolName = $prevTool
         Set-ScannerEscapeChar $prevEsc
         $script:CwdUncertain = $prevCwd
+        $script:CwdSet = $prevCwdSet
     }
 }
 
@@ -1607,7 +1919,12 @@ function Test-SecretCommand([string]$Command, $Config, [int]$Depth = 0) {
     $sec = Get-Field $Config 'secrets'
     $shapes = Get-Field $sec 'shapes'
     $worst = $null
-    $script:CwdUncertain = Test-CwdChange $Command
+    # GSD TASK-207 (0.4.2): doslovny `cd` se cte (Get-CwdReading); do 0.4.1 udelal kazdy `cd` cwd nejistym.
+    $cwdRead = Get-CwdReading $Command
+    # Telo obalu (`bash -c "..."`) se cte samo za sebe, jako do 0.4.1 - dedeni vnejsiho adresare je mez README 25
+    # (/code-review kolo 1 CR-6, kandidat 0.4.3, AOPT-O43).
+    $script:CwdUncertain = [bool]$cwdRead.Uncertain
+    $script:CwdSet = @($cwdRead.Set)
 
     # Zapis je vlastnost KANDIDATA (bod 9 + N-H3, 0.2.0) - viz Get-PathCandidate. Telo
     # heredocu s datovym hostem se do rozboru cest nebere (bod 12); promenne prostredi se
@@ -1618,6 +1935,16 @@ function Test-SecretCommand([string]$Command, $Config, [int]$Depth = 0) {
     foreach ($candidate in (Get-PathCandidate $split.Rest $Config)) {
         $r = Test-SecretPath $candidate.Value ([bool]$candidate.IsWrite) $Config ([bool]$candidate.AllowGlob)
         if ($null -eq $r) { continue }
+        # GSD TASK-207 (0.4.2, S042-N2): jmeno domyslene sondou kopie / presunu - zprava rekne, ze jde o odhad. Verdikt i Id
+        # (`selfProtect`) beze zmeny; jiny text nez u cesty z prikazu.
+        # Kandidat je hashtable (Get-PathCandidate) i objekt (rozvinuta zastupna skupina) - pod StrictMode cist jen existujici klic.
+        $isGuess = ($candidate -is [System.Collections.IDictionary] -and $candidate.Contains('Guess') -and [bool]$candidate['Guess'])
+        if ($isGuess -and $r.Id -eq 'selfProtect') {
+            $gs = [string](Get-Field $shapes 'selfProtectGuess' '')
+            if ($gs -eq '') { $gs = [string](Get-Field $shapes 'selfProtect' '{path}') + ' (odhad)' }
+            $r = $r.Clone()
+            $r.Shape = $gs.Replace('{path}', [string]$candidate.Value)
+        }
         if ($r.Decision -eq 'deny') { return $r }
         if ($null -eq $worst) { $worst = $r }
     }

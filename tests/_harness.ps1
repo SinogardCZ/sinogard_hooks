@@ -428,6 +428,7 @@ function Invoke-Task117Rows([string]$HookName, [string]$Fixture = 'task117') {
         $cmdRaw = [string]$row.cmd
         if ($expect -ne '' -and -not $row.PSObject.Properties['override'] -and -not $row.PSObject.Properties['mode'] -and
             -not $row.PSObject.Properties['cwd'] -and -not $row.PSObject.Properties['env'] -and -not $cmdRaw.Contains('{PLUGIN_ROOT}') -and
+            -not $cmdRaw.Contains('{PLUGIN_ROOT_POSIX}') -and
             -not $cmdRaw.Contains('{REP}') -and -not $cmdRaw.Contains('{REP2}')) {
             $kind = if (@('Write', 'Edit', 'Read') -contains [string]$row.tool) { 'path' } else { 'cmd' }
             Add-CollectedCase $HookName $kind ([string]$row.tool) ([string]$row.cmd) $expect ([string]$row.name)
@@ -436,7 +437,9 @@ function Invoke-Task117Rows([string]$HookName, [string]$Fixture = 'task117') {
         # Z117-Q23: radek muze byt i nastroj nad souborem (Write/Edit/Read - `cmd` je cesta) a nest vlastni `cwd`.
         # `{PLUGIN_ROOT}` = koren pluginu, ze ktereho sada hooky spousti (= "prave bezici plugin", R2 kolo 2).
         $rootFwd = ([string]$script:RepoRoot).Replace('\', '/')
-        $cmdText = ([string]$row.cmd).Replace('{PLUGIN_ROOT}', $rootFwd)
+        # GSD TASK-207 (0.4.2, S042-N9): `{PLUGIN_ROOT_POSIX}` = tentyz koren v tvaru Git Bash (`W:/x` -> `/w/x`).
+        $rootPosix = [regex]::Replace($rootFwd, '^([A-Za-z]):/', { param($m) '/' + $m.Groups[1].Value.ToLowerInvariant() + '/' })
+        $cmdText = ([string]$row.cmd).Replace('{PLUGIN_ROOT_POSIX}', $rootPosix).Replace('{PLUGIN_ROOT}', $rootFwd)
         # TASK-179 kolo 6 (K6-4): `{REP}` = `repText` opakovany `repCount`krat (patologicky dlouhy prikaz bez tisicu znaku ve fixture).
         if ($cmdText.Contains('{REP}')) { $cmdText = $cmdText.Replace('{REP}', ([string]$row.repText * [int]$row.repCount)) }
         # K7-1 (kolo 7): druhe opakovani (`{REP2}`) pro vnorene UZAVRENE zavorky - otviraci v `{REP}`, zaviraci v `{REP2}`.
